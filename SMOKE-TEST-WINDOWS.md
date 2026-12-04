@@ -1,0 +1,41 @@
+# Cue on Windows: smoke test (about 15 minutes, once per PC)
+
+This build was written and unit-tested on a Mac. Everything below needs a real Windows PC. Tick each line; if one fails, note the exact message.
+
+## A. Setup
+- [ ] `Setup Cue.bat` finishes with "Setup finished" and every self-check line says PASS (GPU and Ollama may say SKIP).
+- [ ] The desktop shortcut **Cue** starts the app. The window title and Task Manager show **Cue**, and Cue is in the taskbar.
+- [ ] Your first name is saved (Check Cue.bat shows PASS for the name line).
+- [ ] With no profile imported, Settings > Style shows "Example profile (blank)".
+- [ ] Import a profile pack (**Import profile file…**): Cue restarts and the profile name appears in Settings > Style. `node scripts\import-profile.js --remove` goes back to blank.
+
+## B. Hearing a call
+- [ ] Play a YouTube video on the PC speakers or headset, press **Listen**: its words appear on the "them" side within about 2 seconds.
+- [ ] Speak into the microphone: your words appear on your side (Windows asks for permission the first time).
+- [ ] Make a real test call through your dialer to a friend: both sides appear.
+
+## C. Speed and answers
+- [ ] **Speed check.bat** runs to the end and prints its numbers.
+- [ ] With a pack imported: say one of its objections (for example "how much is it?"): the ready line appears at once.
+- [ ] Say "please take me off your list": the stop line appears at once, nothing else (when the pack has one).
+- [ ] Say something no ready line covers: a model line appears in about 2 seconds or less (cloud replies on), or is skipped without blocking the call.
+- [ ] Say a fake card number ("my card is 4242 4242 4242 4242"): the screen shows [CARD], never the number.
+- [ ] Task Manager during a call: Cue stays well under 1 GB and the PC stays responsive.
+
+## D. Shared folder and call list (only if you use them)
+- [ ] After a test call, two files appear in `notes-in` (a `.json` record and a `.md` note) with no transcript and no phone numbers.
+- [ ] Say "I'm going to call" plus a business from your list: the *Ready: ...* card appears with the right business. Two close names show choices; "the first one" or Ctrl+Shift+1/2/3 picks. **Pick** lets you type. **Ctrl+Shift+K** clears. "I'm going to call it a day" does nothing.
+- [ ] The card and the replies never show a phone number. The note has `business`, `list_id` and `list_row`.
+
+## E. Your own Claude account (only if you use cloud replies)
+- [ ] Close Cue: no `claude` programs stay open in Task Manager.
+- [ ] `node scripts\enable-cloud.js claude haiku`, restart Cue, make a short test call: replies still appear.
+
+## What was NOT tested (no Windows PC was available)
+- The setup script itself (PowerShell, winget, installers, shortcut creation).
+- whisper.cpp on Windows and the optional NVIDIA GPU engine.
+- Windows system-audio loopback and the microphone prompt.
+- Claude through ACP on Windows with a real sign-in.
+- Google Drive for desktop layouts (only tested with a pretend Windows).
+- The call-list card, the choice keys and the Pick box in a real window (another program may already use a key).
+- Every Windows timing. SmartScreen, antivirus and company-policy blocks on unsigned files.

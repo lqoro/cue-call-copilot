@@ -1,0 +1,32 @@
+{
+  "name": "cue",
+  "version": "0.2.9",
+  "description": "Open-source cross-platform invisible AI overlay — three separate inputs (screen, mic, system audio) into an LLM. A Cluely-style copilot for meetings and coding problems.",
+  "license": "GPL-3.0-or-later",
+  "author": "cue",
+  "main": "main.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.110.1",
+    "@agentclientprotocol/codex-acp": "2.7.0",
+    "@anthropic-ai/sdk": "^0.32.1",
+    "@google/genai": "^2.12.0",
+    "lucide-static": "^0.468.0",
+    "mammoth": "^1.8.0",
+    "openai": "^4.73.0",
+    "pdf-parse": "^1.1.1",
+    "ws": "^8.18.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node scripts/run-tests.js",
+    "selfcheck": "node scripts/selfcheck.js",
+    "bench": "node scripts/bench.js",
+    "acp-check": "node scripts/acp-check.js"
+  },
+  "devDependencies": {
+    "electron": "33.2.1"
+  }
+}

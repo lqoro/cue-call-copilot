@@ -1,0 +1,52 @@
+{
+  "format": "cue-profile-pack/1",
+  "id": "acme",
+  "label": "Acme Widgets (test fixture, not a real business)",
+  "brief": "ACME WIDGETS CALL PROFILE (a made-up test fixture).\n\nTIMES\n- [time A] and [time B] are my two open times.\n\nWHO I AM\n- My name: {{NAME}}. Say \"This is {{NAME}} with Acme Widgets\".\n\nTHE OFFER\n- Acme sells widgets to small shops. Say a price only if it is written here.\n\nOBJECTIONS\n- Stop: \"No problem, I'll take you off my list. Have a good one.\"\n- How much: \"It depends on the order size. Can I ask two quick questions first?\"\n\nNEVER\n- Never invent facts or prices.",
+  "about": "{{NAME}}, a caller for Acme Widgets; \"Customer\" is whoever answered",
+  "goal": "booked = a time agreed; callback = I am to call back; preview_text = they agreed I send a sample; no = they declined",
+  "followup": "followup_text = a short friendly text from {{NAME}} with Acme Widgets; \"\" if they said stop. ",
+  "lines": {
+    "stop": "No problem, I'll take you off my list. Have a good one.",
+    "pickup": "Hey, is this the owner? This is {{NAME}} with Acme Widgets. How you doing?",
+    "howMuch": "It depends on the order size. Can I ask two quick questions first?",
+    "tooMuch1": "Totally get it. What's a typical order worth to you?",
+    "tooMuch2": "I can offer the lowest option. Can I walk you through it, [time A] or [time B]?",
+    "tooMuch3": "The lowest option is as low as I go. Can I still send you a sample?",
+    "jobValue": "So one order covers it. Can I show you on a quick call, [time A] or [time B]?",
+    "jobValueWord": "So {jobWord} covers it. Can I show you on a quick call, [time A] or [time B]?",
+    "busy": "Totally, I'll be quick. Is [time A] or [time B] better for 15 minutes?",
+    "whoIsThis": "Fair question. I'm {{NAME}} with Acme Widgets.",
+    "pickupFollowUp": "This is {{NAME}} with Acme Widgets. I sent you a sample. Did you get a chance to look at it?",
+    "notSeen": "No worries, want me to resend it right now?"
+  },
+  "followupLines": {
+    "tooMuch3": "The lowest option is as low as I go. The sample is yours either way."
+  },
+  "fastpath": {
+    "businessWords": "Widgets|Shop",
+    "priceFloorOffered": "lowest option",
+    "priceQuoted": "standard price",
+    "priceHeld": "see it first",
+    "jobValueAsk": "typical order (?:worth|is worth)",
+    "jobValueMin": 1000,
+    "jobWordFrom": "Typical order here: (one [^.]{2,40})\\."
+  },
+  "callList": {
+    "rules": [
+      { "when": "restaurant|barber|dentist", "note": "This is not a business we call. Do not pitch; be polite and move on." },
+      { "when": "gadget", "jobWord": "one gadget order", "note": "Typical order here: {jobWord}. Pitch only after THEY name what an order is worth; never state a number for them." },
+      { "when": "handyman|lawn", "on": "trade", "note": "This business usually has small orders: do not push. If their typical order is small, thank them and move on." }
+    ],
+    "text": {
+      "followUp": "TODAY'S CALL (follow-up call: a sample was already sent{on}): {business}.",
+      "first": "TODAY'S CALL (first call: no sample has been sent yet): {business}."
+    }
+  },
+  "driveProfileFile": "acme-profile.md",
+  "build": {
+    "settings": { "callCloudAllowed": true, "callModels": ["claude-acp|sonnet"] },
+    "callerId": "alex",
+    "sync": { "root": "%USERPROFILE%\\Google Drive\\Cue Sync", "notesIn": "notes-in", "profileOut": "profile-out", "callList": "call-list" }
+  }
+}

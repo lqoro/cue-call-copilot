@@ -1,0 +1,55 @@
+# Cue on Windows
+
+Cue listens to a phone call on this PC and shows you the next thing to say. With a profile pack imported (see [README.md](README.md)), common moments get a ready line instantly; for everything else the reply model writes the line in about a second or two. The speech is turned into text **on this PC**. No audio ever leaves it.
+
+You need: Windows 10 (2004 or newer) or Windows 11, 64-bit; 8 GB memory; about 3 GB free disk; for cloud replies, **your own Claude account (Pro or Max)** and internet during calls. A graphics card is optional.
+
+**Cue hears the other side only if the call plays through this PC** (a softphone, a dialer in a browser or app, Teams, Zoom, Phone Link). A call on a separate cell phone is not heard.
+
+## Set up (once, 20 to 40 minutes, mostly downloading)
+
+1. Right-click the zip, **Extract All**, choose the folder `C:\Cue`. Not Program Files, not OneDrive.
+2. Double-click **Setup Cue.bat**. Say **Yes** if Windows asks. Leave the window open until it says *Setup finished*. It installs only from official sources and checks every download.
+3. It asks for **your first name** (what you say on calls). To change it later: open a Command Prompt in `C:\Cue` and run `node scripts\set-name.js YourName`, then restart Cue.
+4. Optional: it opens a browser to **sign in to your own Claude account** (cloud replies). The sign-in stays on this PC. To sign in again later: `powershell -ExecutionPolicy Bypass -File scripts\sign-in.ps1 -Provider claude`, then `node scripts\enable-cloud.js claude` to switch cloud replies on. Without it Cue uses a local model only if you installed one (`Setup Cue.bat -WithOllama`).
+5. Optional: **Google Drive for desktop**, for a shared folder (call notes out, an updated brief and a call list in). A shared folder first shows up only under **Shared with me** on drive.google.com and does not sync to your PC until you open it there, **Organize**, **Add shortcut**, **My Drive**. Cue looks in all the usual places (every drive letter, "My Drive", "Shared drives"). Point Cue at it with `node scripts\set-sync-folder.js "G:\My Drive\<folder name>"`. Cue only reads and writes files there; it never logs in to Google. If the folder is missing, Cue says so and keeps notes on this PC only.
+6. If you have an NVIDIA graphics card it offers an optional faster speech engine (280 MB).
+7. The last lines show PASS for each check. A FAIL line says what to do; run **Setup Cue.bat** again.
+8. **Import your profile pack** (Settings > Style > Import profile file, or `node scripts\import-profile.js <file>`), then restart Cue.
+
+## Speed check (once, 2 minutes)
+
+Double-click **Speed check.bat**. It measures how long Cue takes from the end of a sentence to the first words on screen.
+
+## Every day
+
+1. Double-click **Cue** on the desktop (or **Start Cue.bat**). First time: allow the microphone.
+2. If your profile uses a call list (`call-list\call-list.csv` in the shared folder), say **"I'm going to call <business or owner>"** before you dial: Cue shows a card (*Ready: ...*) with **Undo** and **Pick**, and only that business is added to what the model knows. Two close names show up to three choices: say "the first one" or press **Ctrl+Shift+1 / 2 / 3**. **Ctrl+Shift+K** clears the choice. Phone numbers are dropped the moment the file is read and are never shown, stored or sent.
+3. Press **Listen** before the call and again when it is over.
+4. After each call Cue writes a short note (no audio, no transcript, no phone numbers) in `%APPDATA%\Cue\calls`, and into the shared folder's `notes-in` if one is set.
+
+If the reply model does not answer within 2.5 seconds, Cue shows the ready line, or nothing, and the call goes on.
+
+**Payment:** never take a card number on a call. If someone reads one out, Cue hides it ([CARD]) and never sends it anywhere.
+
+## What leaves this PC
+
+- With cloud replies switched on: the words of the call, **with card numbers already hidden**, go to **your own** model account. Nothing else. Off by default.
+- With a shared folder set: the notes (no audio, no transcript, no phone numbers).
+- No audio. No screenshots. No keys or sign-ins.
+
+## If something does not work
+
+| What you see | What to do |
+|---|---|
+| No words from the other side | The call must play through the PC speakers or headset. Check the output device in Windows Sound settings. |
+| No words from you | *Settings > Privacy > Microphone*: allow desktop apps. Pick the right microphone. |
+| No replies, only ready lines | Run **Check Cue.bat**. Cloud replies are off until `node scripts\enable-cloud.js claude`; sign in first (step 4). |
+| Replies often skipped ("No reply in time") | Try a faster model (`node scripts\enable-cloud.js claude haiku`), close big programs, check the internet. |
+| "I'm going to call ..." does nothing | Press Listen first, say it before they answer, say the name clearly; use **Pick** if there is no match. |
+| SmartScreen warns about a file | Cue is not code-signed. Only continue if you got the zip from a source you trust. |
+| Setup stops with a message | Read the red line, fix that, run **Setup Cue.bat** again. |
+
+This build was tested on a Mac, not on Windows. Do the list in **SMOKE-TEST-WINDOWS.md** once.
+
+Laws on recording calls and on AI help during calls differ by state. You are responsible for telling the person you call what your state and company require.

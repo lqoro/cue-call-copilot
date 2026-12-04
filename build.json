@@ -1,0 +1,32 @@
+{
+  "edition": "caller",
+  "defaultProfile": "",
+  "userDataName": "Cue",
+  "processName": "Cue",
+  "practice": false,
+  "slots": true,
+  "syncNotes": false,
+  "caller": {
+    "name": ""
+  },
+  "callerId": "caller",
+  "settings": {
+    "callCloudAllowed": false,
+    "callModels": [],
+    "sttProvider": "local",
+    "localWhisper": {
+      "modelId": "small.en-q5_1",
+      "language": "en",
+      "threads": 0,
+      "gpu": false
+    },
+    "slides": {
+      "enabled": false
+    }
+  },
+  "callDeadlineMs": 2500,
+  "lightOverlay": true,
+  "sttThreadsAuto": true,
+  "sync": null,
+  "schedule": "weekdays"
+}
