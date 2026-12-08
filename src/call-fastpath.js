@@ -10,6 +10,7 @@ const { PATTERNS } = require('./call-patterns');
 const { fillSlots } = require('./call-slots');
 const edition = require('./edition');
 const { applyCaller, callerName } = require('./caller');
+const { walkthroughReply } = require('./call-walkthrough');
 // The lines to say come from the imported profile pack (src/profile-pack.js).
 const LINES = (edition.pack && edition.pack.lines) || {};
 const FOLLOWUP_LINES = (edition.pack && edition.pack.followupLines) || {};
@@ -86,6 +87,9 @@ function fastReplyRaw(transcript, opts, { LINES, FOLLOWUP_LINES }, ed) {
 
   // A stop always wins, whatever else was said.
   if (PATTERNS.stop.test(text)) return { id: 'stop', text: LINES.stop };
+
+  // The booked walkthrough call: only its own lines, none of the cold-call ones (src/call-walkthrough.js).
+  if (opts.walkthrough) return walkthroughReply(turns, LINES, { jobAmount, jobMin: 2500 });
 
   if (words(text) > MAX_WORDS) return null;
 

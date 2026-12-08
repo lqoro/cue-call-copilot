@@ -174,6 +174,7 @@ function listStateNow(notice) {
   return {
     count: listStore.count(), error: listStore.error(), notice: notice || '',
     ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row) } : null,
+    walkthrough: walkthroughOn,
     choices: listChoices ? listChoices.items.map((x) => ({ id: x.row.id, text: callListLib.cardText(x.row) })) : null,
     query: listChoices ? listChoices.query : ''
   };
@@ -184,8 +185,8 @@ function setChoiceKeys(on) {
   if (!on) return;
   choiceKeys.forEach((k, i) => { try { globalShortcut.register(k, () => chooseListItem(i)); } catch (_) {} });
 }
-function selectListRow(row) { listChoices = null; setChoiceKeys(false); listSel.select(row, Date.now()); sendListState(); }
-function clearListRow() { listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); sendListState('Cleared.'); }
+function selectListRow(row) { listChoices = null; setChoiceKeys(false); listSel.select(row, Date.now()); const booked = !!(row && row.kind === 'booked'); setWalkthrough(booked, booked ? 'Walkthrough booked: walkthrough mode ON.' : ''); sendListState(); }
+function clearListRow() { listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, 'Cleared.'); sendListState('Cleared.'); }
 function chooseListItem(i) { const it = listChoices && listChoices.items[i]; if (it) selectListRow(it.row); }
 function refreshList(quiet) {
   const r = listStore.refresh();
@@ -278,7 +279,23 @@ function callKit(id) {
 // The kit for the current (or last) listening session, else the chosen profile.
 const liveKit = () => (app.isReady() ? callKit(sessionProfileId || settingsProfileId()) : null);
 // Prompt settings for a profile: the call list only where the profile uses one.
-const promptSettingsFor = (prof, settings) => (prof.useCallList ? settings : { ...settings, callContext: (settings.callContextByProfile || {})[prof.id] || '' });
+// Walkthrough mode: the booked 15-minute call (src/call-walkthrough.js). Off for every new call; on by itself when the chosen
+// call-list row says the walkthrough is booked, or by the Walkthrough button / Ctrl+Shift+W.
+let walkthroughOn = false;
+const promptSettingsFor = (prof, settings) => ({ ...(prof.useCallList ? settings : { ...settings, callContext: (settings.callContextByProfile || {})[prof.id] || '' }), walkthrough: walkthroughOn });
+function setWalkthrough(on, notice) {
+  on = !!on;
+  if (walkthroughOn === on) return;
+  walkthroughOn = on;
+  sendListState(notice || (on ? 'Walkthrough mode ON: only the walkthrough lines are instant.' : 'Walkthrough mode off: cold-call lines are back.'));
+  // The call prompt changes: prime it again now so the next reply is not slowed down.
+  if (state.capturing && sessionProfileId) {
+    try {
+      const settings = store.getSettings(), kit = callKit(sessionProfileId);
+      warmLocalCallModels(modelSettingsFor(kit.prof, settings), { system: MODES.call.buildSystem(kit.learning.block(), settings.aiRules || '', promptSettingsFor(kit.prof, settings)), log: (msg) => console.log('[call-llm]', msg) }).catch(() => {});
+    } catch (e) { console.log('[cue] walkthrough re-prime failed:', e && e.message); }
+  }
+}
 // Model settings for a profile: localOnly profiles never use a cloud model.
 const modelSettingsFor = (prof, settings) => (prof.localOnly ? { ...settings, callCloudAllowed: false } : settings);
 // Strict redaction for the profile of the current (or next) session.
@@ -1104,7 +1121,7 @@ async function runFeature(mode, userText) {
     // Live call, a common objection: the ready line from the profile pack at once, no model call.
     if (mode === 'call' && settings.callFastPath !== false) {
       const listRow = kitNow.prof.useCallList ? listRowNow() : null;
-      const quick = kitNow.prof.fastReply(transcript, { profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (listRow ? callListLib.rowContext(listRow) : (settings.callContext || '')) : '' });
+      const quick = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (listRow ? callListLib.rowContext(listRow) : (settings.callContext || '')) : '' });
       if (quick) {
         console.log(`[call-fast] ${quick.id}`);
         send('llm:token', { text: quick.text });
@@ -1555,6 +1572,7 @@ ipcMain.handle('platform:info', () => ({
 ipcMain.handle('calllist:state', () => { refreshList(true); return listStateNow(); });
 ipcMain.handle('calllist:choose', (_e, id) => { const row = listStore.rows().find((r) => r.id === id); if (row) selectListRow(row); return listStateNow(); });
 ipcMain.handle('calllist:clear', () => { clearListRow(); return listStateNow(); });
+ipcMain.handle('walkthrough:toggle', () => { setWalkthrough(!walkthroughOn); return listStateNow(); });
 ipcMain.handle('calllist:undo', () => { listChoices = null; setChoiceKeys(false); listSel.undo(); sendListState(); return listStateNow(); });
 ipcMain.handle('calllist:search', (_e, q) => { refreshList(true); return callListLib.searchRows(listStore.rows(), q).map((r) => ({ id: r.id, text: callListLib.cardText(r) })); });
 ipcMain.handle('transcript:clear', () => {
@@ -1793,6 +1811,7 @@ function registerShortcuts() {
   shortcutState.leetcode = globalShortcut.register('CommandOrControl+H', () => runFeature('leetcode', ''));
   shortcutState.hide = globalShortcut.register('CommandOrControl+Shift+/', () => send('hide:toggle', {}));
   shortcutState.clearList = globalShortcut.register('CommandOrControl+Shift+K', () => clearListRow());
+  shortcutState.walkthrough = globalShortcut.register('CommandOrControl+Shift+W', () => setWalkthrough(!walkthroughOn));
   shortcutState.quit = globalShortcut.register('CommandOrControl+Shift+X', () => app.quit());
   for (const [name, wasRegistered] of Object.entries(shortcutState)) {
     if (!wasRegistered) {

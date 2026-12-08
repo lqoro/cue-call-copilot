@@ -29,7 +29,7 @@ test('validation: wrong format, bad id, short brief, bad pattern, unknown build 
   bad({ format: 'other' }, /not a Cue profile pack/);
   bad({ id: 'Bad Id!' }, /id must be/);
   bad({ brief: 'too short' }, /brief must be/);
-  bad({ brief: 'x'.repeat(16001) }, /brief must be/);
+  bad({ brief: 'x'.repeat(18501) }, /brief must be/);
   bad({ fastpath: { priceQuoted: '(unclosed' } }, /fastpath\.priceQuoted/);
   bad({ fastpath: { priceQuoted: 'a'.repeat(401) } }, /fastpath\.priceQuoted/);
   bad({ build: { processName: 'Edge' } }, /build may only set/);

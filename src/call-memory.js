@@ -13,7 +13,7 @@ const PROFILE_FILE = 'call-profile.md';
 const LEARNED_FILE = 'learned.jsonl';
 const SEED_PROFILE = path.join(__dirname, '..', 'memory', 'example-profile.md');
 // Caps keep the prompt small: every extra token is prefill time on each reply.
-const MAX_PROFILE_CHARS = 16400; // the whole brief must fit (a cut brief lost its NEVER list)
+const MAX_PROFILE_CHARS = 18500; // the whole brief must fit (a cut brief lost its NEVER list)
 const MAX_LEARNED_IN_PROMPT = 12;
 const MAX_LEARNED_ON_DISK = 300;
 const MAX_LESSON_CHARS = 220;

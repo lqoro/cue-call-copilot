@@ -947,3 +947,5 @@ button:focus { outline: none; }
 .cl-choices { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .cl-choice { text-align: left; padding: 5px 8px; }
 .cl-search input { width: 100%; margin-top: 6px; box-sizing: border-box; padding: 4px 8px; border-radius: 6px; border: 0; background: rgba(255,255,255,0.14); color: inherit; }
+
+.cl-btn.on { background: rgba(80,200,120,0.45); font-weight: 600; }

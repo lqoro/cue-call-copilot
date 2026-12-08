@@ -67,7 +67,7 @@ const MODES = {
     transcriptRequired: true,
     // contextBlock here is the call memory (profile + learned lessons) from main.js.
     buildSystem(contextBlock, aiRules, settings) {
-      return buildCallSystem(settings && settings.callContext, aiRules, contextBlock);
+      return buildCallSystem(settings && settings.callContext, aiRules, contextBlock, { walkthrough: !!(settings && settings.walkthrough) });
     },
     build(ctx) { return buildCallUser(ctx.transcript, { slots: ctx.slots || '' }); }
   },

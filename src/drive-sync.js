@@ -113,7 +113,7 @@ const firstLine = (t) => String(t).split('\n', 1)[0].trim();
  * Is `candidate` an acceptable replacement for `current`? Returns {ok, reason}.
  * Never lets a profile change a price, the never-list, a link, or add personal numbers.
  */
-function profileSafety(current, candidate, { requiredLines = [], maxChars = 15200 } = {}) {
+function profileSafety(current, candidate, { requiredLines = [], maxChars = 18200 } = {}) {
   if (typeof candidate !== 'string' || !candidate.trim()) return { ok: false, reason: 'the file is empty' };
   if (candidate.length > maxChars) return { ok: false, reason: `it is ${candidate.length} characters; the limit is ${maxChars}` };
   if (candidate.length < current.length * 0.4) return { ok: false, reason: 'it is much shorter than the current brief' };

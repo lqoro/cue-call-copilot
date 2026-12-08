@@ -1293,12 +1293,16 @@
       } else if (s.count) {
         text.textContent = `Call list: ${s.count} businesses. Say "I'm going to call ..." or press Pick.`; choices.classList.add('hidden'); card.classList.remove('hidden');
       } else { card.classList.add('hidden'); }
+      const walk = document.getElementById('cl-walk');
+      if (walk) { walk.classList.toggle('on', !!s.walkthrough); walk.textContent = s.walkthrough ? 'Walkthrough: ON' : 'Walkthrough'; }
+      if (s.walkthrough && !s.ready && !s.choices && !s.notice) { text.textContent = 'Walkthrough mode ON (booked call).'; card.classList.remove('hidden'); }
       document.getElementById('cl-undo').classList.toggle('hidden', !s.ready);
       document.getElementById('cl-clear').classList.toggle('hidden', !(s.ready || s.choices));
     }
     cue.on('calllist:state', render);
     cue.callListState().then(render).catch(() => {});
     document.getElementById('cl-undo').addEventListener('click', () => cue.callListUndo());
+    document.getElementById('cl-walk').addEventListener('click', () => cue.walkthroughToggle());
     document.getElementById('cl-clear').addEventListener('click', () => cue.callListClear());
     pickBtn.addEventListener('click', () => { search.classList.toggle('hidden'); if (!search.classList.contains('hidden')) q.focus(); });
     let t = null;

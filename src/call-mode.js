@@ -42,7 +42,12 @@ function formatCallTranscript(turns, limit = CALL_TURN_WINDOW) {
 // memoryBlock: the call profile plus lessons from past calls (call-memory.js).
 // It replaces the built-in playbook; callContext from settings is added on top
 // as the user's own per-campaign notes.
-function buildCallSystem(callContext, aiRules, memoryBlock) {
+// The booked walkthrough call is not a cold call: these rules replace the cold-call ones above them.
+const WALKTHROUGH_RULES = '\n\nTHIS IS THE BOOKED WALKTHROUGH CALL, not a cold call. The owner already agreed to look. Follow the WALKTHROUGH section of my profile and ignore the cold-call rules above about asking for a meeting and about holding back the price. ' +
+  'One question at a time, they talk most. A vague answer: "How do you mean?". A recap uses only their own words and numbers, then "Did I get that right?". Never turn their numbers into lost money, never promise results. ' +
+  'Say the price once, at the price step or when they ask, then stop. "Let me think about it": ask "What part?", then set a callback time, no link. A question I cannot answer from my profile (refunds, taxes, legal): say I will check and get back to them, never guess. Never take card numbers.';
+
+function buildCallSystem(callContext, aiRules, memoryBlock, { walkthrough = false } = {}) {
   const memory = (memoryBlock || '').trim();
   const own = (callContext || '').trim();
   const context = memory ? memory + (own ? '\n\nMy notes for this campaign:\n' + own : '') : (own || DEFAULT_CALL_CONTEXT);
@@ -59,6 +64,7 @@ function buildCallSystem(callContext, aiRules, memoryBlock) {
     '• Never make up names, facts, results, prices or steps. Use only names said in the call or given in my profile.\n' +
     '• If the transcript is unclear or cut off, output a short clarifying question.\n' +
     '• Output only the words to say. No quotes, no labels, no explanation.\n\n' +
+    (walkthrough ? WALKTHROUGH_RULES.slice(2) + '\n\n' : '') +
     'About me and the call:\n' + context +
     (rules ? '\n\nExtra style rules from me:\n' + rules : '')
   );
