@@ -25,8 +25,9 @@ Double-click **Speed check.bat**. It measures how long Cue takes from the end of
 
 1. Double-click **Cue** on the desktop (or **Start Cue.bat**). First time: allow the microphone.
 2. If your profile uses a call list (`call-list\call-list.csv` in the shared folder), say **"I'm going to call <business or owner>"** before you dial: Cue shows a card (*Ready: ...*) with **Undo** and **Pick**, and only that business is added to what the model knows. Two close names show up to three choices: say "the first one" or press **Ctrl+Shift+1 / 2 / 3**. **Ctrl+Shift+K** clears the choice. Phone numbers are dropped the moment the file is read and are never shown, stored or sent.
-3. Press **Listen** before the call and again when it is over.
-4. After each call Cue writes a short note (no audio, no transcript, no phone numbers) in `%APPDATA%\Cue\calls`, and into the shared folder's `notes-in` if one is set.
+3. Per call, from the call desk: press **Copy for Cue** on the business, then in Cue press **Paste call card** (or **Ctrl+V** on the overlay, or **Ctrl+Alt+V** from any window). Cue shows *Ready: ...* with any restrictions in red and gets that one business's facts, opener (first or follow-up), notes and history. No restart, no sheet. A do-not-contact card is refused with a red **DO NOT CALL**. The card replaces the one before it, goes away when the call ends, is held in memory only, and never changes your imported profile (**Paste profile** hands a call card to the same paste). The phone number on the card is never shown or sent to the model; it is written only into that call's note record (`.jsonl` and `notes-in`) so the call can be matched to the desk.
+4. Press **Listen** before the call and again when it is over.
+5. After each call Cue writes a short note (no audio, no transcript, no phone numbers in the readable note) in `%APPDATA%\Cue\calls`, and into the shared folder's `notes-in` if one is set.
 
 If the reply model does not answer within 2.5 seconds, Cue shows the ready line, or nothing, and the call goes on.
 

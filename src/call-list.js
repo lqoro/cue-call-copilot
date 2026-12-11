@@ -274,8 +274,9 @@ function rowContext(row, cfg = activeCfg()) {
   const rule = ((cfg && cfg.rules) || []).find((r) => new RegExp(r.when, 'i').test(r.on === 'trade' ? String(row.trade || '') : both));
   if (rule) lines.push(fill(rule.note, { jobWord: rule.jobWord || '' }));
   lines.push(follow ? T.openerFollowUp : T.openerFirst);
+  if (row.extra && row.extra.length) lines.push(...row.extra); // a pasted call card: restrictions, dates, notes, earlier calls (src/call-card.js)
   lines.push('Use only these facts about this business. If something is not listed here, do not say it.');
-  return lines.join('\n').slice(0, 1600);
+  return lines.join('\n').slice(0, row.extra && row.extra.length ? 2600 : 1600);
 }
 
 // ---- which business is selected (one at a time, and which call it belongs to) --------------------
@@ -302,7 +303,8 @@ function createSelection() {
 }
 
 /** What the note record carries about the list row (no phone number). */
-const listRef = (row) => (row ? { list_id: row.id, list_row: row.priority || 0, list_business: row.business } : null);
+// A pasted call card also carries the phone number it was copied with, only for the call's note record (so the learner can match the call).
+const listRef = (row) => (row ? { list_id: row.id, list_row: row.priority || 0, list_business: row.business, ...(row.source === 'card' && row.phone ? { list_phone: row.phone } : {}) } : null);
 
 /** A short card for the overlay: "Ready: Acme Roofing, Ron, Roofing, Frisco, texted 2026-11-30". */
 function cardText(row) {
@@ -329,4 +331,4 @@ function createCallListStore({ file, fs = realFs, maxBytes = 2e6 } = {}) {
   return { refresh, rows: () => rows, dropped: () => dropped, error: () => error, count: () => rows.length, search: (q) => matchRows(q, rows) };
 }
 
-module.exports = { parseCsv, loadRows, classifyStatus, normalize, tokSim, createSelection, searchRows, matchRows, parseIntent, parseChoice, rowContext, listRef, cardText, createCallListStore, slug };
+module.exports = { DNC_RE, parseCsv, loadRows, classifyStatus, normalize, tokSim, createSelection, searchRows, matchRows, parseIntent, parseChoice, rowContext, listRef, cardText, createCallListStore, slug };

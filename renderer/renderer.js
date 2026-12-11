@@ -1278,10 +1278,17 @@
     const search = document.getElementById('cl-search'), q = document.getElementById('cl-q'), results = document.getElementById('cl-results');
     const pickBtn = document.getElementById('cl-pick');
     const mk = (label, onClick) => { const b = document.createElement('button'); b.className = 'cl-choice'; b.textContent = label; b.addEventListener('click', onClick); return b; };
+    const restrict = document.getElementById('cl-restrict');
     function render(s) {
       if (!s) return;
       choices.replaceChildren();
-      if (s.choices && s.choices.length) {
+      // A pasted call card: restrictions and warnings in red under the Ready line; a do-not-call paste is a red alert.
+      const red = [];
+      if (s.alert) red.push(s.alert);
+      else if (s.ready && s.ready.card) { for (const r of s.ready.restrictions || []) red.push(r); if (s.ready.warning) red.push(s.ready.warning); }
+      if (restrict) { restrict.textContent = red.join(' \u2022 '); restrict.classList.toggle('hidden', !red.length); }
+      if (s.alert) { text.textContent = 'DO NOT CALL'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
+      else if (s.choices && s.choices.length) {
         text.textContent = `Which one? (${s.query || ''}) Say "the first one" or press Ctrl+Shift+1/2/3`;
         s.choices.forEach((c, i) => choices.appendChild(mk(`${i + 1}. ${c.text.replace(/^Ready: /, '')}`, () => cue.callListChoose(c.id))));
         choices.classList.remove('hidden'); card.classList.remove('hidden');
@@ -1301,6 +1308,20 @@
     }
     cue.on('calllist:state', render);
     cue.callListState().then(render).catch(() => {});
+    // The per-call paste: the button, and Ctrl+V on the overlay when no text box has the keyboard.
+    async function pasteCard() {
+      const r = await cue.callCardPaste().catch((e) => ({ ok: false, error: e && e.message }));
+      if (!r) return;
+      if (r.ok) showStatus(`Call card loaded: ${r.business}.${r.restrictions && r.restrictions.length ? ' Restrictions: ' + r.restrictions.join('; ') + '.' : ''}`);
+      else showStatus(r.error || 'Could not paste the call card.');
+    }
+    document.getElementById('cl-paste-card').addEventListener('click', pasteCard);
+    document.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== 'v') return;
+      const t = e.target, tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return; // a real text box pastes as usual
+      e.preventDefault(); pasteCard();
+    });
     document.getElementById('cl-undo').addEventListener('click', () => cue.callListUndo());
     document.getElementById('cl-walk').addEventListener('click', () => cue.walkthroughToggle());
     document.getElementById('cl-clear').addEventListener('click', () => cue.callListClear());
@@ -1395,6 +1416,12 @@
   });
   const profilePasteBtn = document.getElementById('profile-paste');
   if (profilePasteBtn) profilePasteBtn.addEventListener('click', async () => {
+    // A call card on the clipboard is not a profile: load it as this call's card, and never touch the brief.
+    if (await cue.callCardDetect().catch(() => false)) {
+      const c = await cue.callCardPaste().catch((e) => ({ ok: false, error: e && e.message }));
+      profileStatus(c && c.ok ? `That was a call card, not a profile: loaded for ${c.business}. Your profile was not changed.` : `That was a call card, not a profile. ${(c && c.error) || ''} Your profile was not changed.`);
+      return;
+    }
     if (!confirm('Replace your call brief with the profile on your clipboard? Your current brief is kept as a backup, and lessons are added to yours.')) return;
     const r = await cue.callProfileImport().catch((e) => ({ ok: false, error: e && e.message }));
     profileStatus(r && r.ok ? `Profile pasted into ${r.profile}: new brief, ${r.lessons} lessons and ${r.lines} line counts added. Used from the next time you press listen.` : `Could not paste: ${(r && r.error) || 'unknown error'}`);

@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('cue', {
   callListChoose: (id) => ipcRenderer.invoke('calllist:choose', id),
   callListClear: () => ipcRenderer.invoke('calllist:clear'),
   walkthroughToggle: () => ipcRenderer.invoke('walkthrough:toggle'),
+  callCardPaste: () => ipcRenderer.invoke('call-card:paste'),
+  callCardDetect: () => ipcRenderer.invoke('call-card:detect'),
   callListUndo: () => ipcRenderer.invoke('calllist:undo'),
   callListSearch: (q) => ipcRenderer.invoke('calllist:search', q),
   quit: () => ipcRenderer.send('app:quit'),

@@ -173,20 +173,40 @@ function listStateNow(notice) {
   const cur = listSel.current();
   return {
     count: listStore.count(), error: listStore.error(), notice: notice || '',
-    ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row) } : null,
+    ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row), ...(cur.row.source === 'card' ? { card: true, restrictions: cur.row.restrictions || [], warning: cur.row.warning || '' } : {}) } : null,
+    alert: alertText || '',
     walkthrough: walkthroughOn,
     choices: listChoices ? listChoices.items.map((x) => ({ id: x.row.id, text: callListLib.cardText(x.row) })) : null,
     query: listChoices ? listChoices.query : ''
   };
 }
 const sendListState = (notice) => send('calllist:state', listStateNow(notice));
+// ---- the per-call paste (src/call-card.js): the call desk's "Copy for Cue" block -> this call's business context ----
+// In memory only (the selection above); the phone goes to the call's note record and nowhere else. Never touches the profile.
+const callCard = require('./src/call-card');
+let alertText = ''; // a red message on the call card (a do-not-call paste)
+function pasteCallCard(raw) {
+  const r = callCard.parseCard(raw, { now: Date.now() });
+  if (!r.ok) {
+    if (r.dnc) { // the earlier card must not stay selected while this business is a do-not-call
+      listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, '');
+      alertText = r.error; sendListState(); setTimeout(() => { if (alertText === r.error) { alertText = ''; sendListState(); } }, 20000).unref();
+    }
+    return { ok: false, dnc: !!r.dnc, error: r.error };
+  }
+  alertText = '';
+  selectListRow(r.row);
+  return { ok: true, business: r.row.business, restrictions: r.row.restrictions, warning: r.warning };
+}
+ipcMain.handle('call-card:paste', () => pasteCallCard(clipboard.readText()));
+ipcMain.handle('call-card:detect', () => callCard.looksLikeCard(clipboard.readText()));
 function setChoiceKeys(on) {
   for (const k of choiceKeys) { try { globalShortcut.unregister(k); } catch (_) {} }
   if (!on) return;
   choiceKeys.forEach((k, i) => { try { globalShortcut.register(k, () => chooseListItem(i)); } catch (_) {} });
 }
 function selectListRow(row) { listChoices = null; setChoiceKeys(false); listSel.select(row, Date.now()); const booked = !!(row && row.kind === 'booked'); setWalkthrough(booked, booked ? 'Walkthrough booked: walkthrough mode ON.' : ''); sendListState(); }
-function clearListRow() { listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, 'Cleared.'); sendListState('Cleared.'); }
+function clearListRow() { alertText = ''; listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, 'Cleared.'); sendListState('Cleared.'); }
 function chooseListItem(i) { const it = listChoices && listChoices.items[i]; if (it) selectListRow(it.row); }
 function refreshList(quiet) {
   const r = listStore.refresh();
@@ -1676,6 +1696,8 @@ ipcMain.handle('call-profile:export', () => {
 });
 ipcMain.handle('call-profile:import', () => {
   try {
+    // A call card is not a profile: it never replaces the brief. The Paste profile button hands it to the card paste first.
+    if (callCard.looksLikeCard(clipboard.readText())) return { ok: false, error: 'That is a call card, not a profile. Use Paste call card; your profile was not changed.' };
     const kit = callKit(settingsProfileId());
     const r = profileTransfer.importProfile(kit.memDir, clipboard.readText(), { profileId: kit.prof.id });
     // Mid-call the prompt must not change (it would re-prime the model); listen start reloads it.
@@ -1812,6 +1834,8 @@ function registerShortcuts() {
   shortcutState.hide = globalShortcut.register('CommandOrControl+Shift+/', () => send('hide:toggle', {}));
   shortcutState.clearList = globalShortcut.register('CommandOrControl+Shift+K', () => clearListRow());
   shortcutState.walkthrough = globalShortcut.register('CommandOrControl+Shift+W', () => setWalkthrough(!walkthroughOn));
+  // Ctrl+Alt+V pastes the call card from the desk (the overlay is click-through, so it rarely has the keyboard focus).
+  shortcutState.callCard = globalShortcut.register('CommandOrControl+Alt+V', () => { const r = pasteCallCard(clipboard.readText()); if (!r.ok) send('status', { message: r.error }); });
   shortcutState.quit = globalShortcut.register('CommandOrControl+Shift+X', () => app.quit());
   for (const [name, wasRegistered] of Object.entries(shortcutState)) {
     if (!wasRegistered) {

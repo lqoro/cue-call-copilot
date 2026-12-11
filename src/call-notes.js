@@ -143,7 +143,9 @@ function toProspectRecord(note, { startTs, date, list = null }) {
     worked: note.worked.map(scrubText), lost: note.lost.map(scrubText),
     objection_answers: note.objections.map((o) => ({ said: scrubText(o.said), handled: scrubText(o.handled) })),
     // Which row of the call list this call was (the list's own id and priority; never a phone number).
-    ...(list ? { list_id: list.list_id, list_row: list.list_row } : {})
+    ...(list ? { list_id: list.list_id, list_row: list.list_row } : {}),
+    // Only a call made from a pasted call card: the phone it carried, so the call can be matched to the desk's record.
+    ...(list && list.list_phone ? { phone: list.list_phone } : {})
   };
 }
 
