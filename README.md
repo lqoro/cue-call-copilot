@@ -43,5 +43,5 @@ npm test
 ## Privacy
 
 - Card numbers read out loud are hidden before anything is sent or shown.
-- Call notes contain no transcript and no audio. The readable note has no phone number; the note record has the business's phone number only when the call was started from a pasted call card (see README-WINDOWS.md: clipboard, Drive and retention).
+- Call notes contain no transcript and no audio. The readable note has no phone number, and numbers or e-mail addresses said aloud are removed before any model or note sees them; the note record has the business's phone number only when the call was started from a pasted call card (see README-WINDOWS.md: clipboard, Drive and retention).
 - Cloud replies are **off** until you turn them on (`node scripts\enable-cloud.js claude`); then call words go to your own account only.

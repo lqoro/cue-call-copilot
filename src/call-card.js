@@ -39,13 +39,14 @@ const STOPS = {
 };
 // A limit means: call, but obey this. Shown in red; the sentence goes to the coach; replies that break it are held back.
 const LIMITS = {
-  no_text_if_unanswered: { show: 'Do not text if nobody answers', say: 'If nobody answers, do NOT offer to text them and do not say you will text.', block: /\b(text(?:ing|ed)?|sms|message)\b/i },
-  no_voicemail: { show: 'No voicemail', say: 'Do NOT leave a voicemail.', block: /\bvoice ?mail\b/i },
-  no_video_offer: { show: 'Do not offer a video', say: 'Do NOT offer to send a video or a link.', block: /\b(video|link)\b/i },
-  owner_only: { show: 'Talk to the owner only', say: 'Talk to the owner only. Do not pitch anyone else who answers.', block: null }
+  no_text_if_unanswered: { show: 'Do not text if nobody answers', say: 'If nobody answers, do NOT offer to text them and do not say you will text.' },
+  no_voicemail: { show: 'No voicemail', say: 'Do NOT leave a voicemail.' },
+  no_video_offer: { show: 'Do not offer a video', say: 'Do NOT offer to send a video or a link.' },
+  owner_only: { show: 'Talk to the owner only', say: 'Talk to the owner only. Do not pitch anyone else who answers.' }
 };
 const STATUSES = ['new', 'texted', 'replied', 'called', 'booked'];
 const OPENERS = ['first', 'follow_up', 'callback'];
+const RE_ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
 const RE_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const RE_NAME = /^[\p{L}\p{N} &'’.,\-–\/#()!+]+$/u;
 
@@ -57,12 +58,10 @@ function unwrap(text) {
   return t;
 }
 
-/** Quick test used to route a paste: is this clipboard text a call card (valid or not)? The size limit is checked BEFORE unwrapping. */
+/** Quick test used to route a paste: is this clipboard text a call card (valid, invalid or oversized)? Only the start is read, so a huge paste costs nothing. */
 function looksLikeCard(text) {
-  const raw = String(text == null ? '' : text);
-  if (raw.length > MAX_RAW) return false;
-  const t = unwrap(raw);
-  return t.startsWith('{') && /"cue"\s*:\s*"call-card"/.test(t);
+  const head = String(text == null ? '' : text).slice(0, 600).replace(/^[\s\uFEFF]+/, '').replace(/^```[a-z]*\s*/i, '');
+  return /^\{\s*"cue"\s*:\s*"call-card"/.test(head) || (head.startsWith('{') && /"cue"\s*:\s*"call-card"/.test(head));
 }
 
 const fail = (error, extra) => ({ ok: false, error, ...(extra || {}) });
@@ -73,6 +72,13 @@ function validDate(v) {
   if (typeof v !== 'string' || !RE_DATE.test(v)) return false;
   const d = new Date(v + 'T00:00:00Z');
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/** Today's date (YYYY-MM-DD) in America/Chicago. */
+function centralDate(ms) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
+  const g = (t) => p.find((x) => x.type === t).value;
+  return `${g('year')}-${g('month')}-${g('day')}`;
 }
 
 /** Display-only free text: control characters out, phone numbers and e-mail addresses out, the card's own phone out, bounded. */
@@ -101,6 +107,7 @@ function parseCard(raw, { now = Date.now() } = {}) {
   if (d.v > SUPPORTED_V) return fail('This call card is newer than this Cue understands. Update Cue.');
   if (d.v < SUPPORTED_V) return fail('This is an old call card format. Update the call desk, then press Copy for Cue again.');
   for (const k of Object.keys(d)) if (!KEYS.has(k)) return fail('This call card has a field Cue does not know. Copy it again from the call desk.');
+  for (const k of KEYS) if (!Object.prototype.hasOwnProperty.call(d, k)) return fail('This call card is missing a field. Copy it again from the call desk.');
 
   // 1. Stops first: before anything is displayed or limited. The whole array is read; one unknown code refuses the card.
   if (!Array.isArray(d.stops) || d.stops.length > 12) return fail('This call card has a bad stop list. Copy it again from the call desk.');
@@ -128,21 +135,23 @@ function parseCard(raw, { now = Date.now() } = {}) {
   if (phone.length < 10 || phone.length > 15) return fail('This call card has no usable phone number.');
   if (!STATUSES.includes(d.status)) return fail('This call card has an unknown status.');
   if (!OPENERS.includes(d.opener)) return fail('This call card has an unknown opener.');
-  if (!isObj(d.priorText) || typeof d.priorText.sent !== 'boolean') return fail('This call card does not say whether a text was sent.');
-  const textOn = d.priorText.on === undefined || d.priorText.on === '' ? '' : d.priorText.on;
-  if (textOn && !validDate(textOn)) return fail('This call card has a bad text date.');
+  const exact = (o, keys) => isObj(o) && Object.keys(o).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
+  const dateOrEmpty = (v) => v === '' || validDate(v);
+  if (!exact(d.priorText, ['sent', 'on']) || typeof d.priorText.sent !== 'boolean' || typeof d.priorText.on !== 'string') return fail('This call card does not say clearly whether a text was sent.');
+  const textOn = d.priorText.on;
+  if (!dateOrEmpty(textOn)) return fail('This call card has a bad text date.');
   if (!d.priorText.sent && textOn) return fail('This call card has a text date but no text.');
-  if (!isObj(d.priorCalls) || !Number.isInteger(d.priorCalls.count) || d.priorCalls.count < 0 || d.priorCalls.count > 99) return fail('This call card has a bad call count.');
-  const lastCall = d.priorCalls.last === undefined || d.priorCalls.last === '' ? '' : d.priorCalls.last;
-  if (lastCall && !validDate(lastCall)) return fail('This call card has a bad last-call date.');
-  if (d.priorCalls.answered !== undefined && typeof d.priorCalls.answered !== 'boolean') return fail('This call card has a bad call record.');
+  if (!exact(d.priorCalls, ['count', 'last', 'answered']) || !Number.isInteger(d.priorCalls.count) || d.priorCalls.count < 0 || d.priorCalls.count > 99) return fail('This call card has a bad call count.');
+  const lastCall = d.priorCalls.last;
+  if (typeof lastCall !== 'string' || !dateOrEmpty(lastCall)) return fail('This call card has a bad last-call date.');
+  if (typeof d.priorCalls.answered !== 'boolean') return fail('This call card has a bad call record.');
   if (d.priorCalls.count === 0 && lastCall) return fail('This call card has a call date but no calls.');
   if (typeof d.preview !== 'boolean') return fail('This call card has a bad preview flag.');
-  const today = new Date(now + 24 * 3600 * 1000).toISOString().slice(0, 10); // a day of slack for time zones
-  const lastContact = d.lastContact === '' || d.lastContact === undefined ? '' : d.lastContact;
-  if (lastContact && (!validDate(lastContact) || lastContact > today)) return fail('This call card has a bad last-contact date.');
-  const nextFollowUp = d.nextFollowUp === '' || d.nextFollowUp === undefined ? '' : d.nextFollowUp;
-  if (nextFollowUp && (!validDate(nextFollowUp) || nextFollowUp < '2020-01-01' || nextFollowUp > '2100-01-01')) return fail('This call card has a bad follow-up date.');
+  const today = centralDate(now); // "not in the future" is judged on the date in Chicago, where the calls are made
+  if (typeof d.lastContact !== 'string' || !dateOrEmpty(d.lastContact) || d.lastContact > today) return fail('This call card has a bad last-contact date.');
+  const lastContact = d.lastContact;
+  if (typeof d.nextFollowUp !== 'string' || !dateOrEmpty(d.nextFollowUp) || (d.nextFollowUp && (d.nextFollowUp < '2020-01-01' || d.nextFollowUp > '2100-01-01'))) return fail('This call card has a bad follow-up date.');
+  const nextFollowUp = d.nextFollowUp;
   for (const dt of [textOn, lastCall]) if (dt && dt > today) return fail('This call card has a date in the future.');
 
   // Text sent, calls made: they must agree with the opener (a call-back is not a follow-up text).
@@ -154,7 +163,7 @@ function parseCard(raw, { now = Date.now() } = {}) {
   if (d.status === 'called' && d.priorCalls.count < 1) return fail('This card says called, but shows no call. Copy it again from the call desk.');
 
   // 3. copiedAt: required, and not from the future.
-  if (typeof d.copiedAt !== 'string' || !Number.isFinite(Date.parse(d.copiedAt))) return fail('This call card has no copy time. Press Copy for Cue again.');
+  if (typeof d.copiedAt !== 'string' || !RE_ISO.test(d.copiedAt) || !Number.isFinite(Date.parse(d.copiedAt))) return fail('This call card has no copy time. Press Copy for Cue again.');
   const copied = Date.parse(d.copiedAt);
   if (copied - now > FUTURE_MS) return fail('This card says it was copied in the future. Check this PC\'s clock, then copy a fresh card.');
   const warning = now - copied > STALE_MS ? 'This card is more than 12 hours old. Copy a fresh card before dialing.' : '';
@@ -165,9 +174,9 @@ function parseCard(raw, { now = Date.now() } = {}) {
   const notes = []; const history = [];
   for (const n of d.notes) { const s = freeText(n, 200, phone); if (s === null) return fail('This call card has a bad note.'); if (s) notes.push(s); }
   for (const h of d.history) {
-    if (!isObj(h)) return fail('This call card has a bad history entry.');
-    if (h.date !== '' && h.date !== undefined && !validDate(h.date)) return fail('This call card has a bad history date.');
-    const o = freeText(h.outcome === undefined ? '' : h.outcome, 40, phone), n = freeText(h.note === undefined ? '' : h.note, 120, phone);
+    if (!exact(h, ['date', 'outcome', 'note'])) return fail('This call card has a bad history entry.');
+    if (typeof h.date !== 'string' || !dateOrEmpty(h.date) || h.date > today) return fail('This call card has a bad history date.');
+    const o = freeText(h.outcome, 40, phone), n = freeText(h.note, 120, phone);
     if (o === null || n === null) return fail('This call card has a bad history entry.');
     const line = [h.date || '', o, n].filter(Boolean).join(' - ');
     if (line) history.push(line);
@@ -199,11 +208,52 @@ function parseCard(raw, { now = Date.now() } = {}) {
   return { ok: true, row, warning };
 }
 
+// What a reply may not say, per limit. Wide on purpose: a held-back line costs a moment, a broken limit costs a prospect.
+const BLOCKS = {
+  no_text_if_unanswered: /\b(text(?:s|ing|ed)?|sms|messag(?:e|es|ing)|msg|dm|whatsapp|drop you a (?:note|line)|send you (?:a |an |some )?(?:note|something|info|details|follow))\b/i,
+  no_voicemail: /\b(voice ?mail|leave (?:you |them |him |her )?(?:a |another )?(?:message|msg|note)|mailbox|after the (?:beep|tone))\b/i,
+  no_video_offer: /\b(video|videos|link|links|url|clip|recording|demo|screen ?share|preview page|loom|youtube|website|web page|webpage|send you (?:a |the )?(?:page|preview))\b/i
+};
+const OWNER_CONFIRMED = /\b(speaking|this is (?:him|her|me|he|she)|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))\b/i;
+const VOICEMAIL_HEARD = /\b(voice ?mail|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|can'?t (?:come|get) to the phone|record your message)\b/i;
+
+function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t) => t && t.channel === 'them' && !t.practice); }
+
+/** What the call looks like right now: did a voicemail greeting play, did the owner say it is them, has anyone answered at all. */
+function callState(turns, row) {
+  const them = themTurns(turns);
+  const recent = them.slice(-4).map((t) => String(t.text || '')).join(' ');
+  const owner = row && row.owner ? String(row.owner).replace(/[^\p{L}]/gu, '') : '';
+  const named = owner ? new RegExp(`\\b(?:this is|it'?s|i'?m|i am) ${owner}\\b`, 'i').test(recent) : false;
+  return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(recent), ownerConfirmed: OWNER_CONFIRMED.test(recent) || named };
+}
+
+/** A fixed line (never from a model) when a limit decides the moment: nobody there, a voicemail, or a gatekeeper who is not the owner yet. Null = no such moment. */
+function gateReply(row, turns) {
+  if (!row || !Array.isArray(row.limits) || !row.limits.length) return null;
+  const has = (c) => row.limits.includes(c);
+  const st = callState(turns, row);
+  if ((!st.answered || st.voicemail) && (has('no_voicemail') || has('no_text_if_unanswered'))) {
+    return has('no_voicemail') ? 'No one to talk to. Do NOT leave a voicemail. Hang up.' : 'No one to talk to. Do NOT offer or send a text. Hang up.';
+  }
+  if (has('owner_only') && !st.ownerConfirmed) return `Ask for ${row.owner || 'the owner'} and wait. Say nothing about why you are calling until the owner is on.`;
+  return null;
+}
+
 /** Does a limit on this card forbid this reply line? (the card's limits against a ready line or a coaching reply) */
 function limitBlocks(row, line) {
   if (!row || !Array.isArray(row.limits)) return false;
   const s = String(line || '');
-  return row.limits.some((c) => LIMITS[c] && LIMITS[c].block && LIMITS[c].block.test(s));
+  return row.limits.some((c) => BLOCKS[c] && BLOCKS[c].test(s));
 }
 
-module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };
+const SAFE_LINE = 'Understood. Thanks for your time.';
+/** The COMPLETE reply, checked: the reply itself when it breaks no limit, else a safe line. Returns {text, held}. */
+function limitedReply(row, text, turns) {
+  const gate = gateReply(row, turns);
+  if (gate) return { text: gate, held: true };
+  if (limitBlocks(row, text)) return { text: SAFE_LINE, held: true };
+  return { text: String(text || ''), held: false };
+}
+
+module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };

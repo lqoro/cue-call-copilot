@@ -26,7 +26,6 @@ renderer/renderer.js
 renderer/styles.css
 scripts/acp-check.js
 scripts/bench.js
-scripts/blank-gate.js
 scripts/enable-cloud.js
 scripts/enable-local.js
 scripts/import-profile.js
@@ -43,6 +42,7 @@ scripts/sign-in.ps1
 src/acp-call.js
 src/applink-state.js
 src/applink.js
+src/call-boundary.js
 src/call-card.js
 src/call-fastpath.js
 src/call-learning.js
@@ -98,8 +98,6 @@ src/whisper-model-manager.js
 src/whisper-runtime-manifest.js
 src/whisper-runtime.js
 src/whisper-server-session.js
-test/blank-release.test.js
-test/call-card.test.js
 test/call-list.test.js
 test/call-walkthrough.test.js
 test/caller-build.test.js

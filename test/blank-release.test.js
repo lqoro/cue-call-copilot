@@ -91,6 +91,22 @@ test('the FINAL ZIP passes the gate (list, comment, every file); a ZIP with a le
       const zip = path.join(work, 'Cue-Windows.zip');
       assert.strictEqual(sh('git', ['archive', '--format=zip', '--prefix=Cue/', '-o', zip, 'HEAD']).status, 0);
       assert.deepStrictEqual(gate.checkZip(zip), []);
+      assert.deepStrictEqual(gate.checkZip(zip, { against: 'HEAD' }), []); // byte for byte the clean commit
+      // an edit to an APPROVED file after the commit fails; so does a phone fixture put into a file the old gate excused
+      const edited = customerCopy();
+      try {
+        fs.appendFileSync(path.join(edited, 'src', 'note-scrub.js'), '\n// edited\n');
+        fs.appendFileSync(path.join(edited, 'package-lock.json'), ' ');
+        const got = gate.checkFolder(edited, { against: 'HEAD' }).map((p) => `${p.category}: ${p.path}`);
+        assert.ok(got.includes('differs-from-clean-commit: src/note-scrub.js'), got.join('|'));
+        assert.ok(got.includes('differs-from-clean-commit: package-lock.json'));
+        for (const f of ['scripts/blank-gate.js', 'test/blank-release.test.js', 'test/call-card.test.js']) {
+          fs.mkdirSync(path.dirname(path.join(edited, f)), { recursive: true });
+          fs.writeFileSync(path.join(edited, f), 'call ' + '2145550142'.replace('555', '867') + '\n');
+        }
+        const got2 = gate.checkFolder(edited, { against: 'HEAD' }).map((p) => `${p.category}: ${p.path}`);
+        for (const f of ['scripts/blank-gate.js', 'test/blank-release.test.js', 'test/call-card.test.js']) assert.ok(got2.includes(`not-on-approved-list: ${f}`) && got2.includes(`phone-number: ${f}`), f);
+      } finally { rm(edited); }
     }
     const dir = customerCopy();
     fs.mkdirSync(path.join(dir, 'calls'), { recursive: true });
@@ -102,6 +118,12 @@ test('the FINAL ZIP passes the gate (list, comment, every file); a ZIP with a le
     const problems = gate.checkZip(bad);
     assert.ok(problems.some((p) => p.path === 'calls/2026-12-10.jsonl' && p.category === 'forbidden-file-type'), JSON.stringify(problems));
   } finally { rm(work); }
+});
+
+test('the gate and the developer tests are not in the customer download, and no file is excused from the scan', () => {
+  const g = fs.readFileSync(path.join(root, 'scripts', 'blank-gate.js'), 'utf8');
+  assert.ok(!/selfFiles/.test(g));
+  for (const f of ['scripts/blank-gate.js', 'test/blank-release.test.js', 'test/call-card.test.js']) assert.ok(gate.CUSTOMER_EXCLUDE.includes(f) && !gate.approvedList().includes(f), f);
 });
 
 test('the call card feature ships no sample lead: its tests use only the made-up "Acme Roofing"', () => {

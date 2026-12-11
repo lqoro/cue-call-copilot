@@ -12,7 +12,9 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 // Kept in the repo for developers, left out of the customer download (also set as export-ignore in .gitattributes).
-const CUSTOMER_EXCLUDE = ['test/fixtures/example.cueprofile.json'];
+// Developer-only files hold made-up phone numbers, e-mail addresses and card/profile samples on purpose (they are the gate's own tests),
+// so they stay out of the customer download instead of being excused from the scan: NO file in the download is exempt.
+const CUSTOMER_EXCLUDE = ['test/fixtures/example.cueprofile.json', 'scripts/blank-gate.js', 'test/blank-release.test.js', 'test/call-card.test.js'];
 const MANIFEST = path.join(__dirname, 'release-manifest.txt');
 
 // Words of the real business, written in pieces so this file does not trip its own check.
@@ -31,12 +33,12 @@ const RECORD_SIG = /"call_id"\s*:|"list_business"\s*:|"list_id"\s*:\s*"|"schema"
 const CARD_SIG = /"cue"\s*:\s*"call-card"[\s\S]{0,4000}"phone"\s*:\s*"[^"]*\d|"phone"\s*:\s*"[^"]*\d[^"]*"[\s\S]{0,4000}"cue"\s*:\s*"call-card"/;
 
 /** Scans one file's bytes. Returns a list of category names (never the matched text). */
-function scanBytes(name, buf, { selfFiles = [] } = {}) {
+function scanBytes(name, buf) {
   const found = new Set();
   const text = buf.toString('latin1');
   const low = text.toLowerCase(), lowName = name.toLowerCase();
   for (const w of WORDS) if (low.includes(w) || lowName.includes(w)) found.add('business-word');
-  if (!selfFiles.includes(name)) {
+  {
     // File sizes in bytes (the speech model list) are ten digits in a row; that one file is excused from the plain-digits rule only.
     for (const re of (name === 'src/whisper-model-catalog.js' ? PHONES.slice(0, 1) : PHONES)) for (const m of text.match(re) || []) if (!isExamplePhone(m)) found.add('phone-number');
     for (const m of text.match(EMAIL) || []) if (!emailOk(m)) found.add('email-address');
@@ -61,15 +63,24 @@ function walk(dir, rel = '') {
 const approvedList = (file = MANIFEST) => fs.readFileSync(file, 'utf8').split(/\r?\n/).map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
 
 /** Checks a folder against the exact approved list, then scans every file. Returns [{path, category}]. */
-function checkFolder(dir, { approved = approvedList(), extraNames = [] } = {}) {
+function checkFolder(dir, { approved = approvedList(), extraNames = [], against = null } = {}) {
   const have = walk(dir), problems = [];
   const ok = new Set(approved);
   for (const f of have) if (!ok.has(f)) problems.push({ path: f, category: 'not-on-approved-list' });
   for (const f of approved) if (!have.includes(f)) problems.push({ path: f, category: 'approved-file-missing' });
-  const selfFiles = ['scripts/blank-gate.js', 'test/blank-release.test.js', 'test/call-card.test.js', 'package-lock.json'];
   for (const f of have) {
     let buf; try { buf = fs.readFileSync(path.join(dir, f)); } catch (_) { problems.push({ path: f, category: 'unreadable' }); continue; }
-    for (const c of scanBytes(f, buf, { selfFiles })) problems.push({ path: f, category: c });
+    for (const c of scanBytes(f, buf)) problems.push({ path: f, category: c });
+  }
+  // Byte-for-byte against the selected clean commit: an edit made after the commit (to any file, approved or not) fails.
+  if (against) {
+    const root = path.join(__dirname, '..');
+    for (const f of have) {
+      const r = spawnSync('git', ['cat-file', 'blob', `${against}:${f}`], { cwd: root, maxBuffer: 1 << 28 });
+      if (r.status !== 0) { problems.push({ path: f, category: 'not-in-clean-commit' }); continue; }
+      let buf; try { buf = fs.readFileSync(path.join(dir, f)); } catch (_) { continue; }
+      if (!buf.equals(r.stdout)) problems.push({ path: f, category: 'differs-from-clean-commit' });
+    }
   }
   for (const n of extraNames) for (const c of scanBytes(n, Buffer.alloc(0))) problems.push({ path: n, category: c });
   return problems;
@@ -100,8 +111,11 @@ function checkZip(zip, opts = {}) {
 
 function main(argv) {
   const target = argv[2];
-  if (!target) { console.error('usage: node scripts/blank-gate.js <Cue-Windows.zip | folder>'); return 2; }
-  const problems = fs.statSync(target).isDirectory() ? checkFolder(target) : checkZip(target);
+  const i = argv.indexOf('--against');
+  const against = i > 0 ? argv[i + 1] : null;
+  if (!target || (i > 0 && !against)) { console.error('usage: node scripts/blank-gate.js <Cue-Windows.zip | folder> [--against <git commit>]'); return 2; }
+  const opts = against ? { against } : {};
+  const problems = fs.statSync(target).isDirectory() ? checkFolder(target, opts) : checkZip(target, opts);
   if (!problems.length) { console.log('blank gate: clean'); return 0; }
   for (const p of problems) console.log(`${p.category}: ${p.path}`);
   console.log(`blank gate: ${problems.length} problem(s)`);

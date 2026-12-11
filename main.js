@@ -164,7 +164,9 @@ let listChoices = null; // { query, items: [{row, score}] } while he has to pick
 let listSeen = false;   // the list has been read once (a later change says "list updated")
 const choiceKeys = ['CommandOrControl+Shift+1', 'CommandOrControl+Shift+2', 'CommandOrControl+Shift+3'];
 const CALL_LIVE_MS = require('./src/call-mode').CALL_GAP_MS;
-const realTurns = () => transcript.filter((t) => !t.practice);
+const callBoundary = require('./src/call-boundary').createCallBoundary(() => transcript); // Stop Listening ends the call even if the next starts within 25 s
+const realTurns = () => callBoundary.real();
+const markCallEnd = () => callBoundary.end();
 const callIsLive = (nowMs = Date.now()) => { const t = realTurns(); for (let i = t.length - 1; i >= 0; i--) if (t[i].channel === 'them') return nowMs - (t[i].ts || 0) < CALL_LIVE_MS; return false; };
 const liveCallTs = () => { const c = require('./src/call-mode').currentCall(realTurns()); return c.length ? c[0].ts : null; };
 // The row Cue is working from now: the chosen one, for the call it was chosen for.
@@ -185,6 +187,7 @@ const sendListState = (notice) => send('calllist:state', listStateNow(notice));
 // ---- the per-call paste (src/call-card.js): the call desk's "Copy for Cue" block -> this call's business context ----
 // In memory only (the selection above); the phone goes to the call's note record and nowhere else. Never touches the profile.
 const callCard = require('./src/call-card');
+const { scrubTurns } = require('./src/note-scrub');
 const cardFlow = require('./src/card-flow').createCardFlow({
   sel: listSel, isLive: () => callIsLive(),
   hooks: { select: (row) => selectListRow(row), reset: () => { listChoices = null; setChoiceKeys(false); setWalkthrough(false, ''); }, changed: () => sendListState() }
@@ -389,7 +392,7 @@ function pushTranscript(turn) {
     } catch (_) {}
   }
   autoReply.onTurn(turn);
-  if (state.capturing && !turn.practice && store.getSettings().callNotes !== false) { const k = liveKit(); if (k) k.notes.onTurn(transcript.filter((t) => !t.practice)); }
+  if (state.capturing && !turn.practice && store.getSettings().callNotes !== false) { const k = liveKit(); if (k) k.notes.onTurn(realTurns()); }
   if (transcript.length > MAX_TRANSCRIPT_TURNS) transcript.splice(0, transcript.length - MAX_TRANSCRIPT_TURNS);
   // Meeting notes use the chat provider: never for practice, never for local-only profiles.
   if (meetingMemory && !turn.practice && !callProfiles.profileFor(state.capturing && sessionProfileId ? sessionProfileId : settingsProfileId()).localOnly) meetingMemory.onTurn(turn);
@@ -1058,9 +1061,10 @@ async function setCapturing(active) {
   disarmPractice();
   if (practice && practice.active) practice.end('you stopped listening');
   // Stop Listening ends the call: the note is written now (it keeps its own small list reference), then the card and walkthrough mode go.
-  try { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(transcript.filter((t) => !t.practice)); } catch (_) {}
+  try { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(realTurns()); } catch (_) {}
   cardFlow.endCall({ keepPending: false });
   learnFromCall();
+  markCallEnd();
   stopFlushLoop();
   stopStreamingSTT();
   if (meetingMemory) {
@@ -1097,7 +1101,7 @@ function learnFromCall() {
   // Notes + learning for the call in progress (background), then the session summary.
   const kit = liveKit();
   if (!kit || store.getSettings().callNotes === false) return;
-  const snapshot = transcript.filter((t) => !t.practice);
+  const snapshot = realTurns();
   kit.notes.endSession(snapshot).then((summary) => {
     if (!summary) return;
     send('llm:start', { userBubble: 'Call session summary', small: false, category: null });
@@ -1136,10 +1140,15 @@ async function runFeature(mode, userText) {
     const category = mode !== 'leetcode' ? detectCategory(transcript) : null;
     send('llm:start', { userBubble, small: !!def.small, category });
     // Live call, a common objection: the ready line from the profile pack at once, no model call.
+    const lRow = mode === 'call' && kitNow.prof.useCallList ? listRowNow() : null;
+    const limited = !!(lRow && lRow.limits && lRow.limits.length);
+    if (limited) { // a card limit decides some moments with a fixed line, no model: nobody there, a voicemail, a gatekeeper
+      const g = callCard.gateReply(lRow, realTurns());
+      if (g) { send('llm:token', { text: g }); send('llm:done', {}); return; }
+    }
     if (mode === 'call' && settings.callFastPath !== false) {
-      const listRow = kitNow.prof.useCallList ? listRowNow() : null;
-      const q0 = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (listRow ? callListLib.rowContext(listRow) : (settings.callContext || '')) : '' });
-      const quick = q0 && !callCard.limitBlocks(listRow, q0.text) ? q0 : null; // a card limit holds a ready line back
+      const q0 = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (lRow ? callListLib.rowContext(lRow) : (settings.callContext || '')) : '' });
+      const quick = q0 && !callCard.limitBlocks(lRow, q0.text) ? q0 : null; // a card limit holds a ready line back
       if (quick) {
         console.log(`[call-fast] ${quick.id}`);
         send('llm:token', { text: quick.text });
@@ -1206,7 +1215,8 @@ async function runFeature(mode, userText) {
     }
 
     const settingsForPrompt = store.getSettings();
-    let contextBlock = buildInterviewContext(settingsForPrompt, mode, transcript);
+    const modelTurns = scrubTurns(mode === 'call' ? callBoundary.turns() : transcript); // no phone number or e-mail address goes to a model
+    let contextBlock = buildInterviewContext(settingsForPrompt, mode, modelTurns);
     // Summaries of the last few meetings, so "what did we agree last time?"
     // has something to draw on. Never the current meeting, never leetcode.
     const memoryBlock = mode !== 'leetcode' && meetingMemory ? meetingMemory.memoryBlock() : null;
@@ -1215,12 +1225,13 @@ async function runFeature(mode, userText) {
     if (mode === 'call') contextBlock = kitNow.learning.block();
     const promptSettings = mode === 'call' ? promptSettingsFor(kitNow.prof, settingsForPrompt) : settingsForPrompt;
     const system = def.buildSystem ? def.buildSystem(contextBlock, settingsForPrompt.aiRules || '', promptSettings) : (def.system || '');
-    const built = def.build({ transcript, userText: userText || '', slots: mode === 'call' && kitNow.prof.useCallList ? [slotsNote(Date.now()), listRowNow() ? callListLib.rowContext(listRowNow()) : ''].filter(Boolean).join('\n\n') : '' });
+    const built = def.build({ transcript: modelTurns, userText: userText || '', slots: mode === 'call' && kitNow.prof.useCallList ? [slotsNote(Date.now()), listRowNow() ? callListLib.rowContext(listRowNow()) : ''].filter(Boolean).join('\n\n') : '' });
 
     // Watchdog: a provider that stalls mid-stream would otherwise hang the await forever,
     // leaving state.busy = true and wedging every later question until an app restart.
     let watchdog = null;
     let rearm = () => {};
+    let held = ''; // a limited card: the whole reply is collected and checked before the caller sees any of it
     const stalled = new Promise((_res, reject) => {
       rearm = () => {
         clearTimeout(watchdog);
@@ -1235,7 +1246,7 @@ async function runFeature(mode, userText) {
           turns: [{ role: 'user', text: built }],
           imageDataUrl,
           ...(mode === 'call' ? { maxTokens: CALL_MAX_TOKENS } : {}),
-          onToken: (t) => { if (streamSettled) return; rearm(); send('llm:token', { text: mode === 'call' ? cleanSpokenToken(t) : t }); },
+          onToken: (t) => { if (streamSettled) return; rearm(); if (limited) held += cleanSpokenToken(t); else send('llm:token', { text: mode === 'call' ? cleanSpokenToken(t) : t }); },
           onResponse: settings.provider === publik.PUBLIK_PROVIDER ? (res) => publikNoteHeaders(res && res.headers) : undefined
         }),
         stalled
@@ -1244,6 +1255,7 @@ async function runFeature(mode, userText) {
       streamSettled = true;
       clearTimeout(watchdog);
     }
+    if (limited) send('llm:token', { text: callCard.limitedReply(lRow, held, realTurns()).text });
     send('llm:done', {});
     // The own key answered: it is not bad (any more).
     clearOwnKeyFailed(settings.provider);
@@ -1595,8 +1607,9 @@ ipcMain.handle('calllist:undo', () => { listChoices = null; setChoiceKeys(false)
 ipcMain.handle('calllist:search', (_e, q) => { refreshList(true); return callListLib.searchRows(listStore.rows(), q).map((r) => ({ id: r.id, text: callListLib.cardText(r) })); });
 ipcMain.handle('transcript:clear', () => {
   // Mid-session: just note the call in progress; the summary comes when listening stops.
-  if (state.capturing) { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(transcript.filter((t) => !t.practice)); }
+  if (state.capturing) { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(realTurns()); }
   else learnFromCall();
+  markCallEnd();
   if (meetingMemory) meetingMemory.end().catch(() => {}); // it stays in history with its notes
   transcript.splice(0, transcript.length);
   resetSlidesSession();

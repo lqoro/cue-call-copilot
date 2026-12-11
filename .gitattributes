@@ -1,1 +1,4 @@
 test/fixtures/example.cueprofile.json export-ignore
+scripts/blank-gate.js export-ignore
+test/blank-release.test.js export-ignore
+test/call-card.test.js export-ignore

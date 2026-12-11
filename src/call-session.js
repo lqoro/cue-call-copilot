@@ -6,6 +6,7 @@
 
 const realFs = require('fs');
 const path = require('path');
+const { scrubTurns, scrubContactRecord } = require('./note-scrub');
 const { currentCall } = require('./call-mode');
 const notes = require('./call-notes');
 const memory = require('./call-memory');
@@ -91,7 +92,9 @@ function createCallNotes({
     fs.appendFileSync(file, text);
   };
 
-  async function writeNote(turns) {
+  async function writeNote(rawTurns, list) {
+    // Phone numbers and e-mail addresses never reach the notes model or the readable notes (the structured record keeps the list's phone for matching).
+    const turns = scrubTurns(rawTurns);
     const quick = notes.quickNote(turns);
     let note = quick, model = quick ? 'rules' : '';
     if (!note) {
@@ -103,6 +106,7 @@ function createCallNotes({
         try {
           const text = await withTimeout(llm.stream({ system, turns: [{ role: 'user', text: prompt }], maxTokens: notes.NOTES_MAX_TOKENS, onToken: () => {} }), NOTES_TIMEOUT_MS, setTimer, clearTimer);
           note = notes.parseNotes(text, turns);
+          if (note) note = scrubContactRecord(note);
           if (note) { model = llm.providerName || llm.provider || 'model'; break; }
           log('notes: reply was not usable JSON');
         } catch (e) { log('notes failed on ' + (llm.provider || '?') + ': ' + (e && e.message)); }
@@ -110,8 +114,8 @@ function createCallNotes({
       if (!note) note = { ...notes.quickNote(turns.slice(0, 1)), summary: ['Notes could not be written; transcript kept in Cue.'] };
     }
     const startTs = turns[0].ts || now(), endTs = turns[turns.length - 1].ts || now();
-    // The call list row this call was made to (chosen before it started): its business name is the trusted one.
-    let list = null; try { list = getListRef ? getListRef(turns[0].ts) : null; } catch (_) { list = null; }
+    // The call list row this call was made to was read when the call closed (finish), so a card cleared since cannot change it.
+    note = scrubContactRecord(note);
     if (list && list.list_business) note = { ...note, business: list.list_business };
     const date = dayKey(startTs);
     const mdFile = path.join(callsDir, `${filePrefix}${date}.md`), jsonFile = path.join(callsDir, `${filePrefix}${date}.jsonl`);
@@ -148,7 +152,9 @@ function createCallNotes({
     if (noted.has(key)) return queue;
     noted.add(key);
     const snapshot = turns.map((t) => ({ ...t }));
-    queue = queue.then(() => writeNote(snapshot)).catch((e) => log('notes error: ' + (e && e.message)));
+    let list = null; try { list = getListRef ? getListRef(turns[0].ts) : null; } catch (_) { list = null; }
+    if (list) list = { ...list };
+    queue = queue.then(() => writeNote(snapshot, list)).catch((e) => log('notes error: ' + (e && e.message)));
     return queue;
   }
 
