@@ -33,7 +33,9 @@ const SEP = '[\\s,.?!()\\-]+';
 const DIGIT_TOKEN = `(?:\\b(?:${DW})\\b|\\d+)`;
 const DIGIT_RUN = new RegExp(`${DIGIT_TOKEN}(?:${SEP}${DIGIT_TOKEN})*`, 'gi');
 const WORD_VAL = { zero: 1, oh: 1, o: 1, one: 1, two: 1, three: 1, four: 1, five: 1, six: 1, seven: 1, eight: 1, nine: 1, double: 1, triple: 2 };
-const PROTECT = [PRICE, /\b\d{4}-\d{2}-\d{2}\b/g];
+// Money and volume stay: a number touching $, dollars/bucks/grand/k, a thousands comma, or a count of jobs/trucks.
+const MONEY = /\b\d[\d,]*(?:\.\d+)?\s*(?:dollars?|bucks?|grand|k)\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\s+(?:jobs?|trucks?|crews?|customers?|clients?|leads?|employees|guys|techs?|roofs?|estimates?|installs?)\b(?:\s+(?:a|per|each|every)\s+(?:year|month|week|day))?/gi;
+const PROTECT = [PRICE, /\b\d{4}-\d{2}-\d{2}\b/g, MONEY];
 const WINDOW_MS = 60000;
 const tokensOf = (run) => run.split(new RegExp(SEP)).filter(Boolean);
 const isWord = (tok) => !/^\d+$/.test(tok);
@@ -47,10 +49,12 @@ const isYear = (run) => /^(?:19|20)\d{2}$/.test(run.trim());
 const W = '[A-Za-z0-9_+-]+';
 const JOIN = '(?:dot|period|underscore|dash|hyphen)';
 const SAID_LOCAL = `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){2,}\\b[A-Za-z0-9]\\b|${W}(?:\\s+${JOIN}\\s+${W})*)`;
+const LABEL = `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){2,}\\b[A-Za-z0-9]\\b|${W})`; // "example" or spelled "e x a m p l e"
+const DOMAIN = `${LABEL}(?:\\s+(?:dash|hyphen|underscore)\\s+${LABEL})*`;
 const EMAIL_PATTERNS = [
   /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\s*(?:\.|\(dot\)|\[dot\])\s*[\w-]+)*/gi,
-  new RegExp(`${SAID_LOCAL}\\s+at\\s+${W}(?:\\s+(?:dot|period)\\s+${W})+`, 'gi'),
-  new RegExp(`\\b${W}(?:\\s+(?:dot|period)\\s+${W}){1,}\\b`, 'gi') // "first dot last", "example dot co dot uk": any "dot <word>" chain
+  new RegExp(`${SAID_LOCAL}\\s+at\\s+${DOMAIN}(?:\\s+(?:dot|period)\\s+${DOMAIN})+`, 'gi'),
+  new RegExp(`\\b${DOMAIN}(?:\\s+(?:dot|period)\\s+${DOMAIN}){1,}\\b`, 'gi') // "first dot last", "example dash roofing dot com": any "dot <word>" chain
 ];
 // "dot" chains are mostly addresses ("sam dot roofing"); plain talk about a "dot" is rare in a sales call.
 

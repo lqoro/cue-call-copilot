@@ -220,10 +220,11 @@ const BLOCKS = {
 // The prospect must say it, and it latches for the rest of the call. Confirmed by: "this is him/her/me", "that's me", "I'm the owner",
 // "<owner's name> speaking", "this is <owner's name>", or a bare "speaking" that is the WHOLE turn and answers the caller's question.
 // "Jane speaking", "Speaking. He is out today", "this is Sam's assistant" and anything the caller says never confirm.
-const OWNER_CONFIRMED = /\b(this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/i;
-const BARE_SPEAKING = /^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking[\s.!]*$/i;
-const NOT_OWNER = /\b(assistant|secretary|receptionist|office|manager|scheduler|his wife|her husband|wife|husband|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|(?:he|she) is (?:not|out|busy|away|off|in a meeting)|he'?s (?:not|out|busy|away)|she'?s (?:not|out|busy|away)|out (?:today|of (?:the )?office)|let me (?:get|see|check|transfer)|hold on|one moment|who'?s calling|may i ask|what is this (?:about|regarding)|regarding)\b/i;
-const VOICEMAIL_HEARD = /\b(voice ?mail|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|can'?t (?:come|get) to the phone|record your message)\b/i;
+const OWNER_CONFIRMED = /\b(?:this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner(?![\p{L}]*['’]s)|i am the owner(?![\p{L}]*['’]s)|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/iu;
+const BARE_SPEAKING = /^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i;
+// Only a DENIAL withdraws a confirmation. Questions and pauses ("what is this regarding", "hold on", "one moment") do not.
+const NOT_OWNER = /\b(assistant|secretary|receptionist|office manager|manager|scheduler|his (?:wife|husband|daughter|son|mom|dad|brother|sister)|her (?:husband|wife|daughter|son|mom|dad|brother|sister)|(?:daughter|son|wife|husband|brother|sister|mom|mother|dad|father|nephew|niece|cousin)\b|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|(?:he|she) is (?:not|out|busy|away|off|in a meeting)|(?:he|she)'?s (?:not|out|busy|away)|out (?:today|of (?:the )?office)|let me (?:get|see|check|transfer)|the owner(?:'|’)s\b|not the owner|isn'?t the owner)/iu;
+const VOICEMAIL_HEARD = /\b(voice ?mail|voice messaging|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|not able to take (?:your|the|any) call|can'?t (?:come|get) to the phone|record your message|you(?:'re| are) calling (?:is )?(?:currently |temporarily )?unavailable|(?:closed|office is closed) (?:right )?now|we(?:'re| are) (?:currently )?closed)\b/i;
 
 function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t) => t && t.channel === 'them' && !t.practice); }
 
@@ -235,10 +236,12 @@ function callState(turns, row) {
   let confirmed = false;
   all.forEach((t, i) => {
     if (t.channel !== 'them') return;
-    const x = String(t.text);
-    if (NOT_OWNER.test(x)) { confirmed = false; return; } // "not here", "let me get him": withdrawn until they say it again
     const prev = all[i - 1];
-    if (OWNER_CONFIRMED.test(x) || (named && named.test(x)) || (BARE_SPEAKING.test(x) && prev && prev.channel === 'you')) confirmed = true;
+    // sentence by sentence: the last decisive sentence wins; a denial withdraws, a confirmation sets, anything else leaves it as it was
+    String(t.text).split(/(?<=[.!?])\s+|\n+/).filter(Boolean).forEach((sent, k) => {
+      if (NOT_OWNER.test(sent)) { confirmed = false; return; }
+      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && prev && prev.channel === 'you')) confirmed = true;
+    });
   });
   const them = themTurns(all);
   return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(them.slice(-4).map((t) => t.text).join(' ')), ownerConfirmed: confirmed };

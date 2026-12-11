@@ -485,3 +485,41 @@ test('a spoken address and a read-out phone reach neither the notes model nor th
     assert.ok(!/example|xyz|first dot/.test(drive.buildExport(exported[0].note, exported[0]).md));
   });
 });
+
+// ---- Round 6: family words, sentence-by-sentence owner check, money kept, spelled domains, more voicemail greetings, no meeting memory ----
+test('owner_only by sentence: family members stay locked, a real owner with a question or a pause stays unlocked', () => {
+  const ow = { limits: ['owner_only'], owner: 'Sam' };
+  const mk = (...xs) => xs.map((x, i) => (typeof x === 'string' ? { channel: 'them', text: x, ts: i } : { ...x, ts: i }));
+  const locked = (turns) => card.limitedReply(ow, 'We help roofers book more jobs', turns).held;
+  const you = (text) => ({ channel: 'you', text });
+  for (const x of ["this is Jane, I am the owner's daughter", "I'm the owner's son", 'I am the owner\'s wife', "I'm his brother", 'This is his dad', 'I am not the owner']) assert.ok(locked(mk(x)), x);
+  assert.ok(!locked(mk('Yes this is Sam. What is this regarding?')));
+  assert.ok(!locked(mk(you('Is the owner there?'), 'Speaking, how can I help?')));
+  assert.ok(!locked(mk('Yes this is Sam', 'Hold on, let me grab a pen', 'One moment', 'who is calling?')), 'questions and pauses do not withdraw');
+  assert.ok(locked(mk('Yes this is Sam', 'Actually he is out today')), 'a denial does');
+  assert.ok(locked(mk(you('Is the owner there?'), 'Speaking. He is out today')));
+});
+
+test('money and volume numbers are kept, phones still masked; spelled domains are masked whole', () => {
+  for (const x of ['about 2,500 dollars', '3000 dollars a job', '150 jobs a year', 'we do 3k a month', 'a job is $1,200', '12 trucks']) assert.strictEqual(scrub.scrubContact(x), x, x);
+  assert.strictEqual(scrub.scrubContact('my number is 5551234567 for 2,500 dollars'), 'my number is [number] for 2,500 dollars');
+  for (const x of ['sam at e x a m p l e dot com', 'sam at example dash roofing dot com', 'example dash roofing dot com', 'sam at example dot xyz']) assert.strictEqual(scrub.scrubContact(x), '[email]', x);
+  const out = scrub.scrubTurns([{ channel: 'them', text: 'about 2,500 dollars a job', ts: 1 }, { channel: 'them', text: 'two one four five five five', ts: 2000 }, { channel: 'them', text: 'uh yeah', ts: 4000 }, { channel: 'them', text: 'zero one four two', ts: 6000 }]).map((x) => x.text);
+  assert.strictEqual(out[0], 'about 2,500 dollars a job'); assert.ok(!/two one|zero one/.test(out.join(' ')));
+});
+
+test('more voicemail greetings are recognised, but a gatekeeper saying "unavailable" is not a voicemail', () => {
+  const row = { limits: ['no_voicemail'] };
+  for (const x of ['The person you are calling is unavailable', 'I am not able to take your call', 'Your call has been forwarded to an automated voice messaging system', 'We are closed right now']) assert.match(card.gateReply(row, [{ channel: 'them', text: x, ts: 1 }]) || '', /voicemail/i, x);
+  assert.strictEqual(card.gateReply(row, [{ channel: 'them', text: 'Acme, how can I help? Sam is unavailable at the moment, actually', ts: 1 }]), null);
+});
+
+test('the caller build keeps no meeting memory: raw call turns never reach meetings.json or a chat model', () => {
+  const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  assert.match(main, /if \(edition\.edition !== 'full'\) \{\s*try \{ fs\.unlinkSync\(path\.join\(app\.getPath\('userData'\), 'meetings\.json'\)\)/);
+  const create = main.indexOf('meetingMemory = createMeetingMemory(');
+  assert.ok(create > main.indexOf("if (edition.edition !== 'full') {") && /\} else \{\s*meetingMemory = createMeetingMemory/.test(main), 'created only in the full build');
+  assert.match(main, /if \(meetingMemory && !turn\.practice/, 'every use is null-guarded');
+  const readme = fs.readFileSync(path.join(root, 'README-WINDOWS.md'), 'utf8') + fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(!/meetings\.json/.test(readme.replace(/no meetings\.json[^\n]*/gi, '')) || /no meeting/i.test(readme));
+});

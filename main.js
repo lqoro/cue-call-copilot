@@ -1974,14 +1974,19 @@ function launchApp() {
 
   callKit(settingsProfileId()); // load the chosen call profile now
 
-  meetingMemory = createMeetingMemory({
-    store: createMeetingStore({ file: path.join(app.getPath('userData'), 'meetings.json'), debounceMs: 1500 }),
-    llmFactory: () => createLLM(store.getSettings()),
-    log: (msg) => console.log('[meetings]', msg)
-  });
-  restoredTurns = meetingMemory.resumeOpen();
-  if (restoredTurns.length) transcript.push(...restoredTurns.slice(-MAX_TRANSCRIPT_TURNS));
-  meetingMemory.catchUp().then((n) => { if (n) console.log(`[meetings] wrote notes for ${n} earlier meeting(s)`); }).catch(() => {});
+  // The caller build keeps NO meeting memory: it would save every call's raw turns (numbers, addresses) in meetings.json and send them to a chat model.
+  if (edition.edition !== 'full') {
+    try { fs.unlinkSync(path.join(app.getPath('userData'), 'meetings.json')); } catch (e) { /* none */ }
+  } else {
+    meetingMemory = createMeetingMemory({
+      store: createMeetingStore({ file: path.join(app.getPath('userData'), 'meetings.json'), debounceMs: 1500 }),
+      llmFactory: () => createLLM(store.getSettings()),
+      log: (msg) => console.log('[meetings]', msg)
+    });
+    restoredTurns = meetingMemory.resumeOpen();
+    if (restoredTurns.length) transcript.push(...restoredTurns.slice(-MAX_TRANSCRIPT_TURNS));
+    meetingMemory.catchUp().then((n) => { if (n) console.log(`[meetings] wrote notes for ${n} earlier meeting(s)`); }).catch(() => {});
+  }
 
   const allowMedia = (permission) => permission === 'media' || permission === 'microphone' || permission === 'audioCapture' || permission === 'display-capture' || permission === 'screen';
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(allowMedia(permission)));
