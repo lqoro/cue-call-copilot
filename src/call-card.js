@@ -217,25 +217,31 @@ const BLOCKS = {
   no_voicemail: /\b(voice ?mail|leave (?:you |them |him |her )?(?:a |another |my )?(?:message|msg|note|number|name)|mailbox|after the (?:beep|tone)|call (?:you )?back (?:later )?(?:at|on) )/i,
   no_video_offer: new RegExp(`\\b${MEDIA}|\\b${OFFER_VERB}\\b[^.?!]{0,60}\\b(?:you|over|along|ahead|it|them|one|something|a (?:quick|short|little))\\b`, 'i')
 };
-// The prospect must say it: "this is him/her/me", "speaking", "I'm the owner", "this is <name>". The assistant's own words never count,
-// and neither does "this is <name>'s assistant", "<name> isn't here", "can I take a message", "let me get him".
-const OWNER_CONFIRMED = /\b(speaking|this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/i;
-const NOT_OWNER = /\b(assistant|secretary|receptionist|office|manager|scheduler|his wife|her husband|wife|husband|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|he'?s (?:not|out|busy)|she'?s (?:not|out|busy)|let me (?:get|see|check|transfer)|hold on|one moment|who'?s calling|may i ask|what is this (?:about|regarding)|regarding)\b/i;
+// The prospect must say it, and it latches for the rest of the call. Confirmed by: "this is him/her/me", "that's me", "I'm the owner",
+// "<owner's name> speaking", "this is <owner's name>", or a bare "speaking" that is the WHOLE turn and answers the caller's question.
+// "Jane speaking", "Speaking. He is out today", "this is Sam's assistant" and anything the caller says never confirm.
+const OWNER_CONFIRMED = /\b(this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/i;
+const BARE_SPEAKING = /^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking[\s.!]*$/i;
+const NOT_OWNER = /\b(assistant|secretary|receptionist|office|manager|scheduler|his wife|her husband|wife|husband|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|(?:he|she) is (?:not|out|busy|away|off|in a meeting)|he'?s (?:not|out|busy|away)|she'?s (?:not|out|busy|away)|out (?:today|of (?:the )?office)|let me (?:get|see|check|transfer)|hold on|one moment|who'?s calling|may i ask|what is this (?:about|regarding)|regarding)\b/i;
 const VOICEMAIL_HEARD = /\b(voice ?mail|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|can'?t (?:come|get) to the phone|record your message)\b/i;
 
 function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t) => t && t.channel === 'them' && !t.practice); }
 
-/** What the call looks like right now: did a voicemail greeting play, did the PROSPECT say they are the owner, has anyone answered at all. */
+/** What the call looks like now (turns = this call only): a voicemail greeting, the PROSPECT confirming they are the owner (latched), anyone answered. */
 function callState(turns, row) {
-  const them = themTurns(turns);
-  const recent = them.slice(-4);
+  const all = (Array.isArray(turns) ? turns : []).filter((t) => t && !t.practice && t.text);
   const owner = row && row.owner ? String(row.owner).replace(/[^\p{L}]/gu, '') : '';
-  const named = owner ? new RegExp(`\\b(?:this is|it'?s|i'?m|i am) ${owner}(?![\\p{L}'’])`, 'iu') : null;
-  // The last turn that confirms, with nobody saying "not here / assistant / let me get him" in that turn or after it.
-  let confirmedAt = -1;
-  recent.forEach((t, i) => { const x = String(t.text || ''); if ((OWNER_CONFIRMED.test(x) || (named && named.test(x))) && !NOT_OWNER.test(x)) confirmedAt = i; });
-  const ownerConfirmed = confirmedAt >= 0 && !recent.slice(confirmedAt + 1).some((t) => NOT_OWNER.test(String(t.text || '')));
-  return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(recent.map((t) => t.text).join(' ')), ownerConfirmed };
+  const named = owner ? new RegExp(`(?:\\b(?:this is|it'?s|i'?m|i am) ${owner}(?![\\p{L}'’])|(?:^|[.!?]\\s*)${owner}\\s+speaking\\b)`, 'iu') : null;
+  let confirmed = false;
+  all.forEach((t, i) => {
+    if (t.channel !== 'them') return;
+    const x = String(t.text);
+    if (NOT_OWNER.test(x)) { confirmed = false; return; } // "not here", "let me get him": withdrawn until they say it again
+    const prev = all[i - 1];
+    if (OWNER_CONFIRMED.test(x) || (named && named.test(x)) || (BARE_SPEAKING.test(x) && prev && prev.channel === 'you')) confirmed = true;
+  });
+  const them = themTurns(all);
+  return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(them.slice(-4).map((t) => t.text).join(' ')), ownerConfirmed: confirmed };
 }
 
 /** A fixed line (never from a model) when a limit decides the moment: nobody there, a voicemail, or a gatekeeper who is not the owner yet. Null = no such moment. */
@@ -257,15 +263,18 @@ function limitBlocks(row, line) {
   return row.limits.some((c) => BLOCKS[c] && BLOCKS[c].test(s));
 }
 
+/** The line shown on a limited card when no built-in line fits. Fixed text: a limited call never shows free model text. */
+const NO_LINE = 'No ready line for that. Answer briefly in your own words, and make no offers: this card has limits (see red).';
 const SAFE_LINE = 'Understood. Can I ask you one quick question?';
 /** The COMPLETE reply, checked: the reply itself when it breaks no limit, else a safe line. Returns {text, held}. */
 function limitedReply(row, text, turns) {
   const gate = gateReply(row, turns);
   if (gate) return { text: gate, held: true };
   const t = String(text || '').trim();
+  if (!t) return { text: SAFE_LINE, held: true }; // nothing to show is never a blank line
   // a limited call gets short spoken lines only: a long reply has more room for an offer the rules do not know
   if (limitBlocks(row, t) || t.length > 240 || (t.match(/[.?!](\s|$)/g) || []).length > 3) return { text: SAFE_LINE, held: true };
   return { text: t, held: false };
 }
 
-module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };
+module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, NO_LINE, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };

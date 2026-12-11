@@ -23,62 +23,66 @@ function scrubRecord(value) {
 }
 
 
-// ---- Contact details only (phone numbers and e-mail addresses, typed OR spoken, also split over several turns): for text that goes
-// to a model or into the readable local notes. Prices, dates, times and short numbers stay.
+// ---- Contact details only: for text that goes to a model or into the readable local notes. Typed or spoken, also said in pieces.
+// Robust over clever: EVERY run of 3 or more digits is masked (typed "2025550101", "202-555-0101", spoken "two zero two five five five",
+// "double five", a read-back "202? 555? 0101"), so a number cut into pieces, with a filler between, cannot be put back together.
+// Kept: prices ("$1,200"), ISO dates, a lone year, and short numbers (times, "15 minutes", "3 trucks").
+// And when one speaker's digits within 60 seconds add up to 7 or more, every digit in that window is masked too (pieces of 1 or 2).
 const DW = 'zero|oh|o|one|two|three|four|five|six|seven|eight|nine|double|triple';
-const SEP = '[\\s,.()\\-]+';
-const SPOKEN_RUN = new RegExp(`(?:\\b(?:${DW})\\b|\\d+)(?:${SEP}(?:\\b(?:${DW})\\b|\\d+))*`, 'gi');
+const SEP = '[\\s,.?!()\\-]+';
+const DIGIT_TOKEN = `(?:\\b(?:${DW})\\b|\\d+)`;
+const DIGIT_RUN = new RegExp(`${DIGIT_TOKEN}(?:${SEP}${DIGIT_TOKEN})*`, 'gi');
 const WORD_VAL = { zero: 1, oh: 1, o: 1, one: 1, two: 1, three: 1, four: 1, five: 1, six: 1, seven: 1, eight: 1, nine: 1, double: 1, triple: 2 };
-const TLD = '(?:com|net|org|co|io|us|uk|ca|au|biz|info|edu|gov|me|app|dev|ai)';
-// "sam (at) x (dot) com", "sam at x dot co dot uk", "s a m at x dot com" (letters spelled out)
-const EMAIL_PATTERNS = [
-  /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\s*(?:\.|\(dot\)|\[dot\])\s*[\w-]+)+/gi,
-  new RegExp(`(?:\\b[\\w.+-]+\\s+|(?:\\b\\w\\b[\\s,.-]+){2,}\\b\\w\\b\\s+)at\\s+(?:[\\w-]+\\s+(?:dot\\s+)?)*?[\\w-]+\\s+dot\\s+${TLD}(?:\\s+dot\\s+${TLD})*\\b`, 'gi')
-];
-function runDigits(run) {
-  let n = 0;
-  for (const tok of run.split(new RegExp(SEP)).filter(Boolean)) n += /^\d+$/.test(tok) ? tok.length : (WORD_VAL[tok.toLowerCase()] || 0);
-  return n;
-}
 const PROTECT = [PRICE, /\b\d{4}-\d{2}-\d{2}\b/g];
+const WINDOW_MS = 60000;
+const tokensOf = (run) => run.split(new RegExp(SEP)).filter(Boolean);
+const isWord = (tok) => !/^\d+$/.test(tok);
+const digitsIn = (run) => tokensOf(run).reduce((n, tok) => n + (isWord(tok) ? (WORD_VAL[tok.toLowerCase()] || 0) : tok.length), 0);
+// A run made only of the little words ("one of", "oh", "two") is language, not a number, unless it is 3 or more words in a row.
+const wordsOnlyShort = (run) => { const t = tokensOf(run); return t.every(isWord) && t.length < 3; };
+const isYear = (run) => /^(?:19|20)\d{2}$/.test(run.trim());
 
-/** The [start,end) spans of contact details in one string. */
+// E-mail: typed (with an at sign), or said: "sam at example dot com", "first dot last at service dot example dot co dot uk", "s a m at x dot xyz".
+// The local part takes repeated "word dot|underscore|dash word"; the domain takes ANY labels after "dot"; no fixed list of endings.
+const W = '[A-Za-z0-9_+-]+';
+const JOIN = '(?:dot|period|underscore|dash|hyphen)';
+const SAID_LOCAL = `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){2,}\\b[A-Za-z0-9]\\b|${W}(?:\\s+${JOIN}\\s+${W})*)`;
+const EMAIL_PATTERNS = [
+  /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\s*(?:\.|\(dot\)|\[dot\])\s*[\w-]+)*/gi,
+  new RegExp(`${SAID_LOCAL}\\s+at\\s+${W}(?:\\s+(?:dot|period)\\s+${W})+`, 'gi'),
+  new RegExp(`\\b${W}(?:\\s+(?:dot|period)\\s+${W}){1,}\\b`, 'gi') // "first dot last", "example dot co dot uk": any "dot <word>" chain
+];
+// "dot" chains are mostly addresses ("sam dot roofing"); plain talk about a "dot" is rare in a sales call.
+
+/** The [start,end,label] spans of contact details in one string. */
 function contactSpans(t) {
   const spans = [];
   const prot = [];
   for (const re of PROTECT) for (const m of t.matchAll(re)) prot.push([m.index, m.index + m[0].length]);
-  const inProt = (a, b) => prot.some(([x, y]) => a < y && b > x);
-  for (const re of EMAIL_PATTERNS) for (const m of t.matchAll(re)) spans.push([m.index, m.index + m[0].length]);
-  for (const m of t.matchAll(SPOKEN_RUN)) {
-    if (runDigits(m[0]) < 7) continue;
-    // Peel off protected pieces (a price or a date inside a longer run stays as it is)
-    let a = m.index; const end = m.index + m[0].length;
-    if (!inProt(a, end)) { spans.push([a, end]); continue; }
+  const hits = (a, b) => prot.some(([x, y]) => a < y && b > x);
+  for (const re of EMAIL_PATTERNS) for (const m of t.matchAll(re)) spans.push([m.index, m.index + m[0].length, '[email]']);
+  for (const m of t.matchAll(DIGIT_RUN)) {
+    const run = m[0];
+    if (isYear(run) || wordsOnlyShort(run) || digitsIn(run) < 3) continue;
+    let a = m.index; const end = m.index + run.length;
     const inside = prot.filter(([x, y]) => x < end && y > a).sort((p, q) => p[0] - q[0]);
-    for (const [x, y] of inside) { if (x > a && runDigits(t.slice(a, x)) >= 7) spans.push([a, x]); a = Math.max(a, y); }
-    if (a < end && runDigits(t.slice(a, end)) >= 7) spans.push([a, end]);
+    if (!inside.length) { spans.push([a, end, '[number]']); continue; }
+    for (const [x, y] of inside) { const part = t.slice(a, x); if (x > a && digitsIn(part) >= 3 && !wordsOnlyShort(part)) spans.push([a, x, '[number]']); a = Math.max(a, y); }
+    const rest = t.slice(a, end); if (a < end && digitsIn(rest) >= 3 && !wordsOnlyShort(rest)) spans.push([a, end, '[number]']);
   }
   return spans;
 }
-const maskSpans = (t, spans, label) => {
-  const m = spans.slice().sort((a, b) => a[0] - b[0]);
+const maskSpans = (t, spans) => {
+  const m = spans.slice().sort((a, b) => a[0] - b[0] || b[1] - a[1]);
   let out = '', at = 0;
-  for (const [a, b] of m) { if (b <= at) continue; out += t.slice(at, Math.max(a, at)) + label; at = b; }
+  for (const [a, b, label] of m) { if (b <= at) continue; out += t.slice(at, Math.max(a, at)) + label; at = b; }
   return out + t.slice(at);
 };
 
-/** Removes phone numbers (7 or more digits in a row, any spacing, or read out in words) and e-mail addresses (typed or spoken). */
+/** Removes phone numbers and e-mail addresses (typed or spoken) from one piece of text. */
 function scrubContact(value) {
   const t = String(value == null ? '' : value);
-  const spans = contactSpans(t);
-  const em = [], ph = [];
-  for (const re of EMAIL_PATTERNS) for (const m of t.matchAll(re)) em.push([m.index, m.index + m[0].length]);
-  for (const sp of spans) (em.some(([a, b]) => sp[0] >= a && sp[1] <= b) ? em : ph).push(sp);
-  // e-mail spans first (label [email]), then the rest ([number])
-  const all = [...em.map((x) => [...x, '[email]']), ...ph.map((x) => [...x, '[number]'])].sort((a, b) => a[0] - b[0]);
-  let out = '', at = 0;
-  for (const [a, b, label] of all) { if (b <= at) continue; out += t.slice(at, Math.max(a, at)) + label; at = b; }
-  return out + t.slice(at);
+  return maskSpans(t, contactSpans(t));
 }
 function scrubContactRecord(value) {
   if (typeof value === 'string') return scrubContact(value);
@@ -87,10 +91,24 @@ function scrubContactRecord(value) {
   return value;
 }
 
+/** Every digit token (typed digits, spoken digit words in runs of 2+) of a text: used when a speaker's digits in the window add up to 7. */
+function digitTokenSpans(t) {
+  const spans = [];
+  const prot = [];
+  for (const re of PROTECT) for (const m of t.matchAll(re)) prot.push([m.index, m.index + m[0].length]);
+  for (const m of t.matchAll(DIGIT_RUN)) {
+    const run = m[0];
+    const end0 = m.index + run.length;
+    if (prot.some(([a, b]) => m.index >= a && end0 <= b)) continue; // a price or a date stays if (isYear(run) || wordsOnlyShort(run) && tokensOf(run).length < 2) continue;
+    if (PROTECT.some((re) => { re.lastIndex = 0; return re.test(run); }) && !/\d{3,}/.test(run.replace(PRICE, '').replace(/\d{4}-\d{2}-\d{2}/, ''))) continue;
+    spans.push([m.index, m.index + run.length, '[number]']);
+  }
+  return spans;
+}
+
 /**
- * Contact details said in pieces: the turns of each speaker are read as ONE stream (a phone read as six digits, then four in the
- * next turn; an address spelled out over several turns), the details are found in that stream, and every turn that holds a piece
- * of one has that piece taken out. Returns copies; the on-screen transcript is not touched.
+ * Copies of the turns with contact details taken out. Each speaker's turns are read as ONE stream (so an address said over several
+ * turns is found whole), and a speaker whose digits within 60 seconds total 7 or more has every digit masked. The on-screen transcript is untouched.
  */
 function scrubTurns(turns) {
   const list = Array.isArray(turns) ? turns : [];
@@ -99,14 +117,19 @@ function scrubTurns(turns) {
     const idx = list.map((t, i) => (t && t.channel === ch && typeof t.text === 'string' ? i : -1)).filter((i) => i >= 0);
     const joined = idx.map((i) => list[i].text).join('\n');
     const spans = contactSpans(joined);
-    if (!spans.length) { for (const i of idx) out[i].text = scrubContact(list[i].text); continue; }
+    // digit totals per turn, for the 60 second window
+    const count = idx.map((i) => { const tt = list[i].text; return digitTokenSpans(tt).reduce((n, [a, b]) => n + digitsIn(tt.slice(a, b)), 0); });
     let off = 0;
-    for (const i of idx) {
+    idx.forEach((i, k) => {
       const text = list[i].text, lo = off, hi = off + text.length;
-      const mine = spans.map(([a, b]) => [Math.max(a, lo) - lo, Math.min(b, hi) - lo]).filter(([a, b]) => b > a);
-      out[i].text = scrubContact(maskSpans(text, mine, '[number]'));
+      const ts = list[i].ts || 0;
+      let near = 0;
+      idx.forEach((j, q) => { if (Math.abs((list[j].ts || 0) - ts) <= WINDOW_MS) near += count[q]; });
+      const mine = spans.map(([a, b, l]) => [Math.max(a, lo) - lo, Math.min(b, hi) - lo, l]).filter(([a, b]) => b > a);
+      if (near >= 7) mine.push(...digitTokenSpans(text));
+      out[i].text = scrubContact(maskSpans(text, mine));
       off = hi + 1;
-    }
+    });
   }
   return out;
 }

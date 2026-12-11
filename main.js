@@ -1139,13 +1139,16 @@ async function runFeature(mode, userText) {
       : (mode === 'ask' ? userText : mode === 'answerThis' ? `"${(userText || '').slice(0, 60)}${userText && userText.length > 60 ? '…' : ''}"` : null);
     const category = mode !== 'leetcode' ? detectCategory(transcript) : null;
     send('llm:start', { userBubble, small: !!def.small, category });
-    // Live call, a common objection: the ready line from the profile pack at once, no model call.
     const lRow = mode === 'call' && kitNow.prof.useCallList ? listRowNow() : null;
     const limited = !!(lRow && lRow.limits && lRow.limits.length);
-    if (limited) { // a card limit decides some moments with a fixed line, no model: nobody there, a voicemail, a gatekeeper
+    if (limited) { // a card with any limit: approved lines only (a fixed line for the moment, or the profile's own ready line, checked). No model text.
       const g = callCard.gateReply(lRow, realTurns());
-      if (g) { send('llm:token', { text: g }); send('llm:done', {}); return; }
+      const q1 = g ? null : kitNow.prof.fastReply(callBoundary.turns(), { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: callListLib.rowContext(lRow) });
+      send('llm:token', { text: g || (q1 ? callCard.limitedReply(lRow, q1.text, realTurns()).text : callCard.NO_LINE) });
+      send('llm:done', {});
+      return;
     }
+    // Live call, a common objection: the ready line from the profile pack at once, no model call.
     if (mode === 'call' && settings.callFastPath !== false) {
       const q0 = kitNow.prof.fastReply(callBoundary.turns(), { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (lRow ? callListLib.rowContext(lRow) : (settings.callContext || '')) : '' });
       const quick = q0 && !callCard.limitBlocks(lRow, q0.text) ? q0 : null; // a card limit holds a ready line back
@@ -1231,7 +1234,6 @@ async function runFeature(mode, userText) {
     // leaving state.busy = true and wedging every later question until an app restart.
     let watchdog = null;
     let rearm = () => {};
-    let held = ''; // a limited card: the whole reply is collected and checked before the caller sees any of it
     const stalled = new Promise((_res, reject) => {
       rearm = () => {
         clearTimeout(watchdog);
@@ -1246,7 +1248,7 @@ async function runFeature(mode, userText) {
           turns: [{ role: 'user', text: built }],
           imageDataUrl,
           ...(mode === 'call' ? { maxTokens: CALL_MAX_TOKENS } : {}),
-          onToken: (t) => { if (streamSettled) return; rearm(); if (limited) held += cleanSpokenToken(t); else send('llm:token', { text: mode === 'call' ? cleanSpokenToken(t) : t }); },
+          onToken: (t) => { if (streamSettled) return; rearm(); send('llm:token', { text: mode === 'call' ? cleanSpokenToken(t) : t }); },
           onResponse: settings.provider === publik.PUBLIK_PROVIDER ? (res) => publikNoteHeaders(res && res.headers) : undefined
         }),
         stalled
@@ -1255,7 +1257,6 @@ async function runFeature(mode, userText) {
       streamSettled = true;
       clearTimeout(watchdog);
     }
-    if (limited) send('llm:token', { text: callCard.limitedReply(lRow, held, realTurns()).text });
     send('llm:done', {});
     // The own key answered: it is not bad (any more).
     clearOwnKeyFailed(settings.provider);

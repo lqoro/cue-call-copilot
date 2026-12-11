@@ -345,12 +345,14 @@ test('limits hold on the cloud path and the built-in path: no answer, voicemail,
   const r = card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, 'We help roofers get more booked jobs with a quick video', gk);
   assert.strictEqual(r.held, true); assert.match(r.text, /Ask for Ron/); assert.ok(!/booked jobs/.test(r.text));
   assert.strictEqual(card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, 'Hi Ron, quick question', [{ channel: 'them', text: 'Yes, this is Ron', ts: 2 }]).held, false);
-  assert.strictEqual(card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, 'Hi', [{ channel: 'them', text: 'Speaking.', ts: 2 }]).held, false);
+  assert.strictEqual(card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, 'Hi', [{ channel: 'you', text: 'Is the owner in?', ts: 1 }, { channel: 'them', text: 'Speaking.', ts: 2 }]).held, false);
+  assert.strictEqual(card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, 'Hi', [{ channel: 'them', text: 'Speaking.', ts: 2 }]).held, true, 'a bare "speaking" with no question before it is not enough');
+  assert.strictEqual(card.limitedReply({ ...row('owner_only'), owner: 'Ron' }, '', [{ channel: 'them', text: 'Yes, this is Ron', ts: 2 }]).text, 'Understood. Can I ask you one quick question?', 'an empty reply is never a blank line');
   assert.strictEqual(card.limitedReply(null, 'anything', []).held, false);
-  // main.js collects the whole cloud reply for a limited card and shows only the checked text
+  // approved-lines mode: a limited card never reaches the model; only a fixed line or the profile's own checked line shows
   const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  assert.match(main, /if \(limited\) held \+= cleanSpokenToken\(t\); else send\('llm:token'/);
-  assert.match(main, /if \(limited\) send\('llm:token', \{ text: callCard\.limitedReply\(lRow, held, realTurns\(\)\)\.text \}\);\s*send\('llm:done'/);
+  assert.match(main, /if \(limited\) \{[^\n]*\n[\s\S]{0,600}callCard\.NO_LINE[\s\S]{0,120}return;/);
+  assert.ok(!/held \+= cleanSpokenToken/.test(main), 'no buffered model text on a limited card');
 });
 
 test('spoken and reformatted phone numbers and e-mails are scrubbed at the model boundary and in both readable notes; the record keeps the list phone', () => {
@@ -386,7 +388,17 @@ test('owner_only: only the PROSPECT saying so unlocks the pitch; an assistant, a
   assert.ok(locked([{ channel: 'you', text: 'Speaking', ts: 1 }]), 'the caller saying it does not count');
   assert.ok(locked([{ channel: 'you', text: 'this is Sam', ts: 1 }]));
   assert.ok(locked(them('Speaking.', 'Actually hold on, let me get him')), 'confirmation withdrawn');
-  assert.ok(!locked(them('Yes, this is Sam')) && !locked(them('Speaking.')) && !locked(them("I'm the owner")));
+  assert.ok(!locked(them('Yes, this is Sam')) && !locked(them("I'm the owner")) && !locked(them('Sam speaking')));
+  const ask = (...xs) => [{ channel: 'you', text: 'Is the owner there?', ts: 0 }, ...them(...xs)];
+  assert.ok(!locked(ask('Speaking.')), 'a whole-turn "speaking" right after the question');
+  assert.ok(locked(them('Speaking.')), 'no question before it');
+  assert.ok(locked(ask('Example Roofing, Jane speaking')), 'a gatekeeper says her own name');
+  assert.ok(locked(ask('Speaking. He is out today')), 'speaking plus not here');
+  assert.ok(locked(ask('Acme Roofing, Jane speaking. He is out today')));
+  // the confirmation lasts the whole call (4+ more prospect turns), until a later "not here"
+  const long = [...ask('Yes, this is Sam'), ...them('Go ahead', 'How much is it', 'Who are you again', 'We use another company', 'Send me something').slice(0)].map((x, i) => ({ ...x, ts: i }));
+  assert.ok(!locked(long), 'still confirmed after many turns');
+  assert.ok(locked([...long, { channel: 'them', text: 'Hold on, let me get him', ts: 99 }]), 'withdrawn by a later not-here');
   assert.match(card.limitedReply(ow, 'x', them('Hello?')).text, /^Ask for Sam and wait/);
 });
 
@@ -411,7 +423,7 @@ test('contact details said in pieces are scrubbed across turns (digits, spelled 
   const keep = JSON.stringify(tr);
   const out = scrub.scrubTurns(tr).map((x) => x.text).join(' | ');
   assert.ok(!/2 1 4 5 5 5|0 1 4 2|sam at|example dot|dot uk|five five five|one two three four/i.test(out), out);
-  assert.ok(/3 trucks, \$1,200 a job, 2026-12-11/.test(out), out);
+  assert.ok(/\$1,200 a job, 2026-12-11/.test(out), out); // next to a read-out phone, a bare small count may be masked, a price or date is kept
   assert.strictEqual(JSON.stringify(tr), keep);
   for (const x of ['sam at example dot co dot uk', 's a m at example dot com', 'sam (at) example (dot) co (dot) uk']) assert.ok(!/example/.test(scrub.scrubContact(x)), x);
   // both boundaries: the notes prompt and the generated note
@@ -442,4 +454,34 @@ test('the instant coach gets only this call (Stop, then a second call 7 s later)
 test('copiedAt must be a real calendar day', () => {
   for (const bad of ['2026-11-31T10:00:00Z', '2026-02-30T10:00:00.000Z', '2026-13-01T10:00:00Z']) assert.strictEqual(paste({ copiedAt: bad }).ok, false, bad);
   assert.ok(paste({ copiedAt: '2026-12-10T10:00:00Z' }).ok);
+});
+
+// ---- Round 5: robust masking (digit runs, filler, read-backs, any spoken address) ----
+test('phones are masked by shape, not by pattern: filler between digit turns, read-backs with ?, and any spoken address ending', () => {
+  const T = (a) => scrub.scrubTurns(a.map(([channel, text], i) => ({ channel, text, ts: 1000 + i * 2000 }))).map((x) => x.text);
+  const f = T([['them', 'two one four five five five'], ['them', 'uh, yeah'], ['them', 'zero one four two']]);
+  assert.ok(!/two one|zero one|five five/.test(f.join(' ')), f.join(' | '));
+  const rb = T([['you', '202?'], ['you', '555?'], ['you', '0101']]).join(' ');
+  assert.ok(!/202|555|0101/.test(rb), rb);
+  for (const x of ['first dot last at service dot example dot co dot uk', 'sam dot roofing at example dot co dot uk', 'sam at example dot xyz', 'sam at example dot io']) {
+    const c = scrub.scrubContact(x); assert.ok(!/sam|first|last|example|roofing|\bxyz\b|\buk\b|\bio\b/.test(c), x + ' => ' + c);
+    assert.ok(/\[email\]/.test(c), c);
+  }
+  const split = T([['them', 'first dot'], ['them', 'last at example'], ['them', 'dot xyz']]).join(' | ');
+  assert.ok(!/first|last|example|xyz/.test(split) && /\[email\]/.test(split), split);
+  assert.strictEqual(scrub.scrubContact('we need 3 trucks, $1,200 a job, 2026-12-11 at 3 pm'), 'we need 3 trucks, $1,200 a job, 2026-12-11 at 3 pm');
+});
+
+test('a spoken address and a read-out phone reach neither the notes model nor the note files', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cue-r5-'));
+  let prompt = ''; const exported = [];
+  const llm = { ready: true, provider: 'x', stream: async ({ turns: tt }) => { prompt = tt[0].text; return JSON.stringify({ business: 'Acme', outcome: 'callback', reached: 'owner', summary: ['write sam dot roofing at example dot co dot uk or sam at example dot xyz'], nextStep: { what: 'email first dot last at service dot example dot co dot uk', when: '' }, objections: [] }); } };
+  const sess = createCallNotes({ callsDir: dir, memDir: dir, notesLLM: () => llm, fallbackLLM: () => null, getListRef: () => null, setTimer: () => 0, clearTimer: () => {}, exportNote: (x) => exported.push(x) });
+  const tr = [{ channel: 'them', text: 'sam dot roofing at example dot co dot uk', ts: 1 }, { channel: 'them', text: 'or sam at example dot xyz', ts: 2 }, { channel: 'you', text: 'got it', ts: 3 }, { channel: 'them', text: 'thanks', ts: 4 }];
+  return sess.finishNow(tr).then(() => {
+    assert.ok(!/roofing|example|xyz|first dot/.test(prompt), prompt);
+    const md = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    assert.ok(!/roofing at|example|xyz|first dot/.test(md), md);
+    assert.ok(!/example|xyz|first dot/.test(drive.buildExport(exported[0].note, exported[0]).md));
+  });
 });
