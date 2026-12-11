@@ -31,7 +31,7 @@ The pack is checked, then stored in your own app-data folder (`%APPDATA%\Cue\pro
 | `driveProfileFile` | file name Cue reads from the shared folder's `profile-out` (updated briefs) |
 | `build` | optional: `settings` (for example the model chain), `callerId`, `sync` folder |
 
-A made-up example is in `test/fixtures/example.cueprofile.json`. Start from it, change the words, import it.
+A made-up example is in the developer repo at `test/fixtures/example.cueprofile.json` (it is not in the Windows download). Start from it, change the words, import it.
 
 ## Run the tests
 
@@ -43,5 +43,5 @@ npm test
 ## Privacy
 
 - Card numbers read out loud are hidden before anything is sent or shown.
-- Call notes contain no transcript, no audio and no phone numbers.
+- Call notes contain no transcript and no audio. The readable note has no phone number; the note record has the business's phone number only when the call was started from a pasted call card (see README-WINDOWS.md: clipboard, Drive and retention).
 - Cloud replies are **off** until you turn them on (`node scripts\enable-cloud.js claude`); then call words go to your own account only.

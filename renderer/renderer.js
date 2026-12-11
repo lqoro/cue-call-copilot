@@ -1287,7 +1287,7 @@
       if (s.alert) red.push(s.alert);
       else if (s.ready && s.ready.card) { for (const r of s.ready.restrictions || []) red.push(r); if (s.ready.warning) red.push(s.ready.warning); }
       if (restrict) { restrict.textContent = red.join(' \u2022 '); restrict.classList.toggle('hidden', !red.length); }
-      if (s.alert) { text.textContent = 'DO NOT CALL'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
+      if (s.alert) { text.textContent = /^Do not call/.test(s.alert) ? 'DO NOT CALL' : 'Call card not loaded'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
       else if (s.choices && s.choices.length) {
         text.textContent = `Which one? (${s.query || ''}) Say "the first one" or press Ctrl+Shift+1/2/3`;
         s.choices.forEach((c, i) => choices.appendChild(mk(`${i + 1}. ${c.text.replace(/^Ready: /, '')}`, () => cue.callListChoose(c.id))));
@@ -1299,7 +1299,17 @@
         setTimeout(() => { if (text.textContent === s.notice) card.classList.add('hidden'); }, 6000);
       } else if (s.count) {
         text.textContent = `Call list: ${s.count} businesses. Say "I'm going to call ..." or press Pick.`; choices.classList.add('hidden'); card.classList.remove('hidden');
-      } else { card.classList.add('hidden'); }
+      } else { text.textContent = 'No business loaded. On the call desk press Copy for Cue, then Paste call card.'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
+      // A card waiting for the next call, and the card's own notes and earlier calls (shown here only, never sent to the coach).
+      const nx = document.getElementById('cl-next'); if (nx) { nx.textContent = s.next || ''; nx.classList.toggle('hidden', !s.next); }
+      const sh = document.getElementById('cl-show'), body = document.getElementById('cl-show-body');
+      if (sh && body) {
+        body.replaceChildren();
+        const sw = s.ready && s.ready.show;
+        const lines = sw ? [...(sw.notes || []).map((n) => 'Note: ' + n), ...(sw.history || []).map((h) => 'Earlier: ' + h)] : [];
+        for (const l of lines) { const d = document.createElement('div'); d.textContent = l; body.appendChild(d); }
+        sh.classList.toggle('hidden', !lines.length);
+      }
       const walk = document.getElementById('cl-walk');
       if (walk) { walk.classList.toggle('on', !!s.walkthrough); walk.textContent = s.walkthrough ? 'Walkthrough: ON' : 'Walkthrough'; }
       if (s.walkthrough && !s.ready && !s.choices && !s.notice) { text.textContent = 'Walkthrough mode ON (booked call).'; card.classList.remove('hidden'); }
@@ -1312,7 +1322,7 @@
     async function pasteCard() {
       const r = await cue.callCardPaste().catch((e) => ({ ok: false, error: e && e.message }));
       if (!r) return;
-      if (r.ok) showStatus(`Call card loaded: ${r.business}.${r.restrictions && r.restrictions.length ? ' Restrictions: ' + r.restrictions.join('; ') + '.' : ''}`);
+      if (r.ok) showStatus(`Call card loaded: ${r.business}.${r.restrictions && r.restrictions.length ? ' Limits: ' + r.restrictions.join('; ') + '.' : ''}${r.queued ? ' It loads when this call ends.' : ''}`);
       else showStatus(r.error || 'Could not paste the call card.');
     }
     document.getElementById('cl-paste-card').addEventListener('click', pasteCard);

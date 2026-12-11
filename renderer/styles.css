@@ -940,7 +940,10 @@ button:focus { outline: none; }
 
 /* call list card */
 .cl-card { position: relative; margin-bottom: 6px; z-index: 5; background: var(--panel-bg); border-radius: 10px; padding: 6px 10px; font-size: 13px; color: var(--tx-1); box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
-.cl-card.hidden, .cl-choices.hidden, .cl-search.hidden, .cl-btn.hidden, .cl-restrict.hidden { display: none; }
+.cl-card.hidden, .cl-choices.hidden, .cl-search.hidden, .cl-btn.hidden, .cl-restrict.hidden, .cl-next.hidden, .cl-show.hidden { display: none; }
+.cl-next { font-size: 12px; color: var(--tx-2); margin-top: 3px; }
+.cl-show { font-size: 12px; color: var(--tx-2); margin-top: 4px; }
+.cl-show summary { cursor: pointer; }
 .cl-restrict { color: #ff6b6b; font-weight: 700; font-size: 12px; padding: 2px 4px; }
 .cl-row { display: flex; align-items: center; gap: 6px; }
 .cl-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

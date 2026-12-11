@@ -243,12 +243,14 @@ const DEFAULT_TEXT = {
   booked: "TODAY'S CALL (an appointment is already booked: this is a confirmation call): {business}.",
   followUp: "TODAY'S CALL (follow-up call: an earlier message{on} was already sent): {business}.",
   first: "TODAY'S CALL (first call: nothing has been sent yet): {business}.",
+  callback: "TODAY'S CALL (call-back: I called before and did not get a text through; nothing has been texted): {business}.",
   problem: 'The ONE problem to mention (say only this one): {problem}.',
   review: 'One real review detail (the only one to mention): {review}.',
   preview: 'Material ready{video}. Never read a web address out loud.',
   replied: 'THEY REPLIED: {reply}. Acknowledge it first.',
   openerFollowUp: 'Open with the follow-up opener from my brief.',
-  openerFirst: 'Open with the first-call opener from my brief.'
+  openerFirst: 'Open with the first-call opener from my brief.',
+  openerCallback: 'Open as a call-back: say I tried them before. Do not mention any text or message, none was sent.'
 };
 const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (_, k) => (vars[k] == null ? '' : vars[k]));
 const activeCfg = () => { try { return (require('./edition').pack || {}).callList || {}; } catch (_) { return {}; } };
@@ -259,7 +261,7 @@ function rowContext(row, cfg = activeCfg()) {
   const T = { ...DEFAULT_TEXT, ...((cfg && cfg.text) || {}) };
   const follow = row.kind === 'texted' || row.kind === 'replied';
   const on = row.textedOn ? ' on ' + row.textedOn : '';
-  const head = fill(row.kind === 'booked' ? T.booked : follow ? T.followUp : T.first, { business: row.business, on });
+  const head = fill(row.kind === 'booked' ? T.booked : row.kind === 'callback' ? T.callback : follow ? T.followUp : T.first, { business: row.business, on });
   const lines = [head];
   lines.push(row.owner ? `Owner's first name: ${row.owner} (use it only as "Hey, is this ${row.owner}?").` : "Owner's name: not known (ask \"is this the owner?\").");
   const where = [row.trade, row.city].filter(Boolean).join(', ');
@@ -273,7 +275,7 @@ function rowContext(row, cfg = activeCfg()) {
   const both = `${row.trade} ${row.business}`;
   const rule = ((cfg && cfg.rules) || []).find((r) => new RegExp(r.when, 'i').test(r.on === 'trade' ? String(row.trade || '') : both));
   if (rule) lines.push(fill(rule.note, { jobWord: rule.jobWord || '' }));
-  lines.push(follow ? T.openerFollowUp : T.openerFirst);
+  lines.push(row.kind === 'callback' ? T.openerCallback : follow ? T.openerFollowUp : T.openerFirst);
   if (row.extra && row.extra.length) lines.push(...row.extra); // a pasted call card: restrictions, dates, notes, earlier calls (src/call-card.js)
   lines.push('Use only these facts about this business. If something is not listed here, do not say it.');
   return lines.join('\n').slice(0, row.extra && row.extra.length ? 2600 : 1600);
@@ -289,8 +291,10 @@ function createSelection() {
   const stack = []; // {row, at, callTs}
   const history = []; // everything chosen, newest last (for notes written later)
   return {
-    select(row, at) { const e = { row, at, callTs: null }; stack.push(e); history.push(e); if (history.length > 30) history.shift(); return e; },
-    clear(at) { const e = { row: null, at, callTs: null }; stack.push(e); history.push(e); return e; },
+    // A pasted card is one call only: choosing or clearing resets the undo stack, so Undo can never bring back an old or cleared card.
+    select(row, at) { if (row && row.source === 'card') stack.length = 0; const e = { row, at, callTs: null, ref: listRef(row) }; stack.push(e); history.push(e); if (history.length > 30) history.shift(); return e; },
+    // Clearing also drops the rows held for later notes: only the small stable reference (id, business, phone) stays.
+    clear(at) { stack.length = 0; for (const h of history) h.row = null; const e = { row: null, at, callTs: null, ref: null }; stack.push(e); history.push(e); return e; },
     undo() { if (stack.length) stack.pop(); return stack[stack.length - 1] ? stack[stack.length - 1].row : null; },
     current() { const e = stack[stack.length - 1]; return e && e.row ? e : null; },
     /** A call (identified by its first turn time) is live: the selection is used by the first one. */
@@ -298,7 +302,7 @@ function createSelection() {
     /** The row for the live call, or the chosen one when no call has started yet; null for a later dial. */
     rowFor(callTs) { const e = this.current(); if (!e) return null; if (e.callTs == null || callTs == null || e.callTs === callTs) return e.row; return null; },
     /** For the note of the call that started at `callTs`: the selection that call used. */
-    refFor(callTs) { for (let i = history.length - 1; i >= 0; i--) if (history[i].row && history[i].callTs === callTs) return listRef(history[i].row); return null; }
+    refFor(callTs) { for (let i = history.length - 1; i >= 0; i--) if (history[i].ref && history[i].callTs === callTs) return history[i].ref; return null; }
   };
 }
 
@@ -308,7 +312,7 @@ const listRef = (row) => (row ? { list_id: row.id, list_row: row.priority || 0, 
 
 /** A short card for the overlay: "Ready: Acme Roofing, Ron, Roofing, Frisco, texted 2026-11-30". */
 function cardText(row) {
-  const st = row.kind === 'replied' ? 'they replied' : row.kind === 'texted' ? 'texted' + (row.textedOn ? ' ' + row.textedOn : '') : row.kind === 'booked' ? 'booked' : 'first call';
+  const st = row.kind === 'replied' ? 'they replied' : row.kind === 'texted' ? 'texted' + (row.textedOn ? ' ' + row.textedOn : '') : row.kind === 'booked' ? 'booked' : row.kind === 'callback' ? 'called before, no text sent' : 'first call';
   return ['Ready: ' + row.business, row.owner, row.trade, row.city, row.rating, st].filter(Boolean).join(', ');
 }
 

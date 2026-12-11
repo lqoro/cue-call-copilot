@@ -173,8 +173,9 @@ function listStateNow(notice) {
   const cur = listSel.current();
   return {
     count: listStore.count(), error: listStore.error(), notice: notice || '',
-    ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row), ...(cur.row.source === 'card' ? { card: true, restrictions: cur.row.restrictions || [], warning: cur.row.warning || '' } : {}) } : null,
-    alert: alertText || '',
+    ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row), ...(cur.row.source === 'card' ? { card: true, restrictions: cur.row.limitText || [], warning: cur.row.warning || '', show: cur.row.show || null } : {}) } : null,
+    alert: cardFlow.alert || '',
+    next: cardFlow.pending ? `Next: ${cardFlow.pending.business} (loads when this call ends)` : '',
     walkthrough: walkthroughOn,
     choices: listChoices ? listChoices.items.map((x) => ({ id: x.row.id, text: callListLib.cardText(x.row) })) : null,
     query: listChoices ? listChoices.query : ''
@@ -184,20 +185,12 @@ const sendListState = (notice) => send('calllist:state', listStateNow(notice));
 // ---- the per-call paste (src/call-card.js): the call desk's "Copy for Cue" block -> this call's business context ----
 // In memory only (the selection above); the phone goes to the call's note record and nowhere else. Never touches the profile.
 const callCard = require('./src/call-card');
-let alertText = ''; // a red message on the call card (a do-not-call paste)
-function pasteCallCard(raw) {
-  const r = callCard.parseCard(raw, { now: Date.now() });
-  if (!r.ok) {
-    if (r.dnc) { // the earlier card must not stay selected while this business is a do-not-call
-      listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, '');
-      alertText = r.error; sendListState(); setTimeout(() => { if (alertText === r.error) { alertText = ''; sendListState(); } }, 20000).unref();
-    }
-    return { ok: false, dnc: !!r.dnc, error: r.error };
-  }
-  alertText = '';
-  selectListRow(r.row);
-  return { ok: true, business: r.row.business, restrictions: r.row.restrictions, warning: r.warning };
-}
+const cardFlow = require('./src/card-flow').createCardFlow({
+  sel: listSel, isLive: () => callIsLive(),
+  hooks: { select: (row) => selectListRow(row), reset: () => { listChoices = null; setChoiceKeys(false); setWalkthrough(false, ''); }, changed: () => sendListState() }
+});
+const endCardCall = () => cardFlow.endCall();
+const pasteCallCard = (raw) => cardFlow.paste(raw);
 ipcMain.handle('call-card:paste', () => pasteCallCard(clipboard.readText()));
 ipcMain.handle('call-card:detect', () => callCard.looksLikeCard(clipboard.readText()));
 function setChoiceKeys(on) {
@@ -206,7 +199,7 @@ function setChoiceKeys(on) {
   choiceKeys.forEach((k, i) => { try { globalShortcut.register(k, () => chooseListItem(i)); } catch (_) {} });
 }
 function selectListRow(row) { listChoices = null; setChoiceKeys(false); listSel.select(row, Date.now()); const booked = !!(row && row.kind === 'booked'); setWalkthrough(booked, booked ? 'Walkthrough booked: walkthrough mode ON.' : ''); sendListState(); }
-function clearListRow() { alertText = ''; listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, 'Cleared.'); sendListState('Cleared.'); }
+function clearListRow() { cardFlow.clear(); listChoices = null; setChoiceKeys(false); listSel.clear(Date.now()); setWalkthrough(false, 'Cleared.'); sendListState('Cleared.'); }
 function chooseListItem(i) { const it = listChoices && listChoices.items[i]; if (it) selectListRow(it.row); }
 function refreshList(quiet) {
   const r = listStore.refresh();
@@ -248,7 +241,8 @@ setInterval(() => {
     refreshList(false);
     // The call is over (25 s quiet): the card goes away. The note still gets its list id from the history.
     const cur = listSel.current();
-    if (cur && cur.callTs != null && !callIsLive()) { listSel.clear(Date.now()); sendListState(); }
+    if (cur && cur.callTs != null && !callIsLive()) endCardCall();
+    else cardFlow.tick();
   } catch (_) {}
 }, 5000).unref();
 // One kit per call profile: its brief + lessons
@@ -390,7 +384,7 @@ function pushTranscript(turn) {
     try {
       const ts = liveCallTs();
       const cur = listSel.current();
-      if (ts != null && cur && cur.callTs != null && cur.callTs !== ts) { listSel.clear(Date.now()); sendListState(); } // another dial: the earlier business is done
+      if (ts != null && cur && cur.callTs != null && cur.callTs !== ts) endCardCall(); // another dial: the earlier business is done (a waiting card becomes this call's)
       if (ts != null) listSel.callStarted(ts);
     } catch (_) {}
   }
@@ -1063,6 +1057,9 @@ async function setCapturing(active) {
   state.capturing = false;
   disarmPractice();
   if (practice && practice.active) practice.end('you stopped listening');
+  // Stop Listening ends the call: the note is written now (it keeps its own small list reference), then the card and walkthrough mode go.
+  try { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(transcript.filter((t) => !t.practice)); } catch (_) {}
+  cardFlow.endCall({ keepPending: false });
   learnFromCall();
   stopFlushLoop();
   stopStreamingSTT();
@@ -1141,7 +1138,8 @@ async function runFeature(mode, userText) {
     // Live call, a common objection: the ready line from the profile pack at once, no model call.
     if (mode === 'call' && settings.callFastPath !== false) {
       const listRow = kitNow.prof.useCallList ? listRowNow() : null;
-      const quick = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (listRow ? callListLib.rowContext(listRow) : (settings.callContext || '')) : '' });
+      const q0 = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (listRow ? callListLib.rowContext(listRow) : (settings.callContext || '')) : '' });
+      const quick = q0 && !callCard.limitBlocks(listRow, q0.text) ? q0 : null; // a card limit holds a ready line back
       if (quick) {
         console.log(`[call-fast] ${quick.id}`);
         send('llm:token', { text: quick.text });

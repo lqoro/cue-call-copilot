@@ -23,9 +23,11 @@ This build was written and unit-tested on a Mac. Everything below needs a real W
 - [ ] Task Manager during a call: Cue stays well under 1 GB and the PC stays responsive.
 
 ## D. Shared folder and call list (only if you use them)
-- [ ] After a test call, two files appear in `notes-in` (a `.json` record and a `.md` note) with no transcript and no phone numbers.
+- [ ] After a test call, two files appear in `notes-in` (a `.json` record and a `.md` note) with no transcript. The `.md` has no phone number; the `.json` has one only for a call started from a pasted card.
 - [ ] Say "I'm going to call" plus a business from your list: the *Ready: ...* card appears with the right business. Two close names show choices; "the first one" or Ctrl+Shift+1/2/3 picks. **Pick** lets you type. **Ctrl+Shift+K** clears. "I'm going to call it a day" does nothing.
 - [ ] The card and the replies never show a phone number. The note has `business`, `list_id` and `list_row`.
+- [ ] **Paste call card** is visible on the overlay with no call list. Copy a test card (made up) and press it: *Ready: ...* appears with limits in red; a card with a stop shows **DO NOT CALL** and clears the earlier card; **Undo** does not bring back a cleared card; pasting a second card while a call is live shows *Next: ...* and does not change the Ready card; **Stop Listening** clears the card and walkthrough mode; a damaged or old-format card clears the earlier card.
+- [ ] The phone and the notes of the test card appear nowhere in the replies, the Ready card or the readable `.md`. Windows clipboard history (Win+V) is off.
 
 ## E. Your own Claude account (only if you use cloud replies)
 - [ ] Close Cue: no `claude` programs stay open in Task Manager.
