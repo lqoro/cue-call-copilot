@@ -163,7 +163,7 @@ function parseCard(raw, { now = Date.now() } = {}) {
   if (d.status === 'called' && d.priorCalls.count < 1) return fail('This card says called, but shows no call. Copy it again from the call desk.');
 
   // 3. copiedAt: required, and not from the future.
-  if (typeof d.copiedAt !== 'string' || !RE_ISO.test(d.copiedAt) || !Number.isFinite(Date.parse(d.copiedAt))) return fail('This call card has no copy time. Press Copy for Cue again.');
+  if (typeof d.copiedAt !== 'string' || !RE_ISO.test(d.copiedAt) || !validDate(d.copiedAt.slice(0, 10)) || !Number.isFinite(Date.parse(d.copiedAt))) return fail('This call card has no copy time. Press Copy for Cue again.');
   const copied = Date.parse(d.copiedAt);
   if (copied - now > FUTURE_MS) return fail('This card says it was copied in the future. Check this PC\'s clock, then copy a fresh card.');
   const warning = now - copied > STALE_MS ? 'This card is more than 12 hours old. Copy a fresh card before dialing.' : '';
@@ -209,23 +209,33 @@ function parseCard(raw, { now = Date.now() } = {}) {
 }
 
 // What a reply may not say, per limit. Wide on purpose: a held-back line costs a moment, a broken limit costs a prospect.
+// (Words are matched as whole words or word starts, so "screencast", "screen-recording" and "videos" are all caught.)
+const OFFER_VERB = '(?:send|sending|sent|share|sharing|shared|forward|email|e-?mail|mail|shoot|drop|show|showing|put together|record|film|make|made|walk(?:ing)? you through|give you a look)';
+const MEDIA = '(?:video|vid\\b|clip|screen ?cast|screen[- ]?record|screen[- ]?shar|record(?:ing|ed)?|demo|walk[- ]?through|loom|youtube|vimeo|preview|mock[- ]?up|sample|link|url|attachment|footage|reel|tutorial|presentation|slides?|deck|webinar|page|site|website|web ?page|image|photo|picture|screenshot|pdf|brochure|case stud)';
 const BLOCKS = {
-  no_text_if_unanswered: /\b(text(?:s|ing|ed)?|sms|messag(?:e|es|ing)|msg|dm|whatsapp|drop you a (?:note|line)|send you (?:a |an |some )?(?:note|something|info|details|follow))\b/i,
-  no_voicemail: /\b(voice ?mail|leave (?:you |them |him |her )?(?:a |another )?(?:message|msg|note)|mailbox|after the (?:beep|tone))\b/i,
-  no_video_offer: /\b(video|videos|link|links|url|clip|recording|demo|screen ?share|preview page|loom|youtube|website|web page|webpage|send you (?:a |the )?(?:page|preview))\b/i
+  no_text_if_unanswered: /\b(text(?:s|ing|ed)?|sms|messag(?:e|es|ing)|msg|dm|whatsapp|imessage|e-?mail|drop you a (?:note|line)|send you (?:a |an |some )?(?:note|something|info|details|follow))/i,
+  no_voicemail: /\b(voice ?mail|leave (?:you |them |him |her )?(?:a |another |my )?(?:message|msg|note|number|name)|mailbox|after the (?:beep|tone)|call (?:you )?back (?:later )?(?:at|on) )/i,
+  no_video_offer: new RegExp(`\\b${MEDIA}|\\b${OFFER_VERB}\\b[^.?!]{0,60}\\b(?:you|over|along|ahead|it|them|one|something|a (?:quick|short|little))\\b`, 'i')
 };
-const OWNER_CONFIRMED = /\b(speaking|this is (?:him|her|me|he|she)|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))\b/i;
+// The prospect must say it: "this is him/her/me", "speaking", "I'm the owner", "this is <name>". The assistant's own words never count,
+// and neither does "this is <name>'s assistant", "<name> isn't here", "can I take a message", "let me get him".
+const OWNER_CONFIRMED = /\b(speaking|this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner|i am the owner|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/i;
+const NOT_OWNER = /\b(assistant|secretary|receptionist|office|manager|scheduler|his wife|her husband|wife|husband|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|he'?s (?:not|out|busy)|she'?s (?:not|out|busy)|let me (?:get|see|check|transfer)|hold on|one moment|who'?s calling|may i ask|what is this (?:about|regarding)|regarding)\b/i;
 const VOICEMAIL_HEARD = /\b(voice ?mail|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|can'?t (?:come|get) to the phone|record your message)\b/i;
 
 function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t) => t && t.channel === 'them' && !t.practice); }
 
-/** What the call looks like right now: did a voicemail greeting play, did the owner say it is them, has anyone answered at all. */
+/** What the call looks like right now: did a voicemail greeting play, did the PROSPECT say they are the owner, has anyone answered at all. */
 function callState(turns, row) {
   const them = themTurns(turns);
-  const recent = them.slice(-4).map((t) => String(t.text || '')).join(' ');
+  const recent = them.slice(-4);
   const owner = row && row.owner ? String(row.owner).replace(/[^\p{L}]/gu, '') : '';
-  const named = owner ? new RegExp(`\\b(?:this is|it'?s|i'?m|i am) ${owner}\\b`, 'i').test(recent) : false;
-  return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(recent), ownerConfirmed: OWNER_CONFIRMED.test(recent) || named };
+  const named = owner ? new RegExp(`\\b(?:this is|it'?s|i'?m|i am) ${owner}(?![\\p{L}'’])`, 'iu') : null;
+  // The last turn that confirms, with nobody saying "not here / assistant / let me get him" in that turn or after it.
+  let confirmedAt = -1;
+  recent.forEach((t, i) => { const x = String(t.text || ''); if ((OWNER_CONFIRMED.test(x) || (named && named.test(x))) && !NOT_OWNER.test(x)) confirmedAt = i; });
+  const ownerConfirmed = confirmedAt >= 0 && !recent.slice(confirmedAt + 1).some((t) => NOT_OWNER.test(String(t.text || '')));
+  return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(recent.map((t) => t.text).join(' ')), ownerConfirmed };
 }
 
 /** A fixed line (never from a model) when a limit decides the moment: nobody there, a voicemail, or a gatekeeper who is not the owner yet. Null = no such moment. */
@@ -247,13 +257,15 @@ function limitBlocks(row, line) {
   return row.limits.some((c) => BLOCKS[c] && BLOCKS[c].test(s));
 }
 
-const SAFE_LINE = 'Understood. Thanks for your time.';
+const SAFE_LINE = 'Understood. Can I ask you one quick question?';
 /** The COMPLETE reply, checked: the reply itself when it breaks no limit, else a safe line. Returns {text, held}. */
 function limitedReply(row, text, turns) {
   const gate = gateReply(row, turns);
   if (gate) return { text: gate, held: true };
-  if (limitBlocks(row, text)) return { text: SAFE_LINE, held: true };
-  return { text: String(text || ''), held: false };
+  const t = String(text || '').trim();
+  // a limited call gets short spoken lines only: a long reply has more room for an offer the rules do not know
+  if (limitBlocks(row, t) || t.length > 240 || (t.match(/[.?!](\s|$)/g) || []).length > 3) return { text: SAFE_LINE, held: true };
+  return { text: t, held: false };
 }
 
 module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };

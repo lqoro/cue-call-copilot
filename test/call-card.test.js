@@ -330,7 +330,7 @@ test('limits hold on the cloud path and the built-in path: no answer, voicemail,
   // built-in and cloud lines go through the same check on the COMPLETE text
   assert.strictEqual(card.limitedReply(row('no_video_offer'), 'Sure, I can send you a ' + 'vid' + 'eo', them('what is it')).held, true);
   assert.strictEqual(card.limitedReply(row('no_video_offer'), 'I can show you a short clip, or a rec' + 'ording of the demo', them('ok')).held, true);
-  assert.strictEqual(card.limitedReply(row('no_video_offer'), 'Happy to walk you through it now.', them('ok')).held, false);
+  assert.strictEqual(card.limitedReply(row('no_video_offer'), 'Happy to explain how it works right now.', them('ok')).held, false);
   assert.strictEqual(card.limitedReply(row('no_text_if_unanswered'), "I'll drop you a note or DM you", them('hello')).held, true);
   assert.strictEqual(card.limitedReply(row('no_voicemail'), "I'll leave you a message after the beep", them('hello')).held, true);
   // no answer / ringing only: fixed line, no model
@@ -373,4 +373,73 @@ test('spoken and reformatted phone numbers and e-mails are scrubbed at the model
     assert.ok(!/0142|ron@acme|at acme dot/.test(ex.md));
     assert.strictEqual(ex.record.list_phone || ex.record.phone, '2145550199'); // matching key stays on the structured record
   });
+});
+
+// ---- Round 4: owner confirmation by the prospect only, screencast-type offers, details said in pieces, instant coach on the call boundary ----
+test('owner_only: only the PROSPECT saying so unlocks the pitch; an assistant, a message offer or the caller\'s own words do not', () => {
+  const ow = { limits: ['owner_only'], owner: 'Sam' };
+  const them = (...xs) => xs.map((text, i) => ({ channel: 'them', text, ts: i + 1 }));
+  const locked = (turns) => card.limitedReply(ow, 'We help roofers book more jobs', turns).held;
+  assert.ok(locked([])); assert.ok(locked(them('Acme, how can I help?')));
+  assert.ok(locked(them("This is Sam's assistant"))); assert.ok(locked(them('This is Sam’s assistant speaking')));
+  assert.ok(locked(them('Can I take a message for Sam?'))); assert.ok(locked(them('He is not here right now')));
+  assert.ok(locked([{ channel: 'you', text: 'Speaking', ts: 1 }]), 'the caller saying it does not count');
+  assert.ok(locked([{ channel: 'you', text: 'this is Sam', ts: 1 }]));
+  assert.ok(locked(them('Speaking.', 'Actually hold on, let me get him')), 'confirmation withdrawn');
+  assert.ok(!locked(them('Yes, this is Sam')) && !locked(them('Speaking.')) && !locked(them("I'm the owner")));
+  assert.match(card.limitedReply(ow, 'x', them('Hello?')).text, /^Ask for Sam and wait/);
+});
+
+test('no_video_offer and the other limits catch paraphrases (screencast, recording, "show you", message, mailbox) and long replies fall back to a safe line', () => {
+  const t = [{ channel: 'them', text: 'ok, go on', ts: 1 }];
+  const held = (l, text) => card.limitedReply({ limits: [l], owner: 'Sam' }, text, t).held;
+  for (const x of ['I can send you a short screencast', 'Let me record a quick walk-through for you', 'I can shoot you a quick demo', 'I will email you a sample', 'There is a preview page I can share', 'Happy to forward a screen recording', 'I can show you a mockup', 'A short clip would show it']) assert.ok(held('no_video_offer', x), x);
+  for (const x of ['I will text you', 'I can send a message after', 'Want me to email it?', 'I will iMessage you']) assert.ok(held('no_text_if_unanswered', x), x);
+  for (const x of ['I will leave a message', 'I will leave my number', 'Wait for the beep, then record']) assert.ok(held('no_voicemail', x) || /beep/.test(x), x);
+  assert.ok(!held('no_video_offer', 'It takes two minutes. Want to hear how it works?'));
+  assert.ok(held('no_video_offer', 'a '.repeat(130)), 'a long reply is not trusted');
+  assert.ok(held('no_video_offer', 'One. Two. Three. Four.'));
+  assert.strictEqual(card.limitedReply({ limits: ['no_video_offer'] }, 'I can send a screencast', t).text, 'Understood. Can I ask you one quick question?');
+});
+
+test('contact details said in pieces are scrubbed across turns (digits, spelled and multi-part e-mail), and the on-screen turns are untouched', () => {
+  const tr = [
+    { channel: 'them', text: 'my number is 2 1 4 5 5 5', ts: 1 }, { channel: 'you', text: 'uh huh', ts: 2 }, { channel: 'them', text: '0 1 4 2 thanks', ts: 3 },
+    { channel: 'them', text: 'email is sam at', ts: 4 }, { channel: 'them', text: 'example dot co', ts: 5 }, { channel: 'them', text: 'dot uk', ts: 6 },
+    { channel: 'them', text: 'five five five', ts: 7 }, { channel: 'them', text: 'one two three four', ts: 8 }, { channel: 'them', text: 'we have 3 trucks, $1,200 a job, 2026-12-11', ts: 9 }
+  ];
+  const keep = JSON.stringify(tr);
+  const out = scrub.scrubTurns(tr).map((x) => x.text).join(' | ');
+  assert.ok(!/2 1 4 5 5 5|0 1 4 2|sam at|example dot|dot uk|five five five|one two three four/i.test(out), out);
+  assert.ok(/3 trucks, \$1,200 a job, 2026-12-11/.test(out), out);
+  assert.strictEqual(JSON.stringify(tr), keep);
+  for (const x of ['sam at example dot co dot uk', 's a m at example dot com', 'sam (at) example (dot) co (dot) uk']) assert.ok(!/example/.test(scrub.scrubContact(x)), x);
+  // both boundaries: the notes prompt and the generated note
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cue-pieces-'));
+  let prompt = ''; const exported = [];
+  const llm = { ready: true, provider: 'x', stream: async ({ turns: tt }) => { prompt = tt[0].text; return JSON.stringify({ business: 'Acme', outcome: 'callback', reached: 'owner', summary: ['Email sam at example dot co dot uk, call 214 555 0142'], nextStep: { what: 'write sam at example dot co dot uk', when: '' }, objections: [] }); } };
+  const sess = createCallNotes({ callsDir: dir, memDir: dir, notesLLM: () => llm, fallbackLLM: () => null, getListRef: () => null, setTimer: () => 0, clearTimer: () => {}, exportNote: (x) => exported.push(x) });
+  return sess.finishNow(tr).then(() => {
+    assert.ok(!/0 1 4 2|sam at|example dot|dot uk|five five five/i.test(prompt), prompt);
+    const md = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    assert.ok(!/example|0142|214 555/.test(md), md);
+    assert.ok(!/example|0142|214 555/.test(drive.buildExport(exported[0].note, exported[0]).md));
+  });
+});
+
+test('the instant coach gets only this call (Stop, then a second call 7 s later): the second "Hello" gets its pickup line', () => {
+  const fast = require('../src/call-fastpath');
+  const tr = [{ channel: 'them', text: 'Hello?', ts: 1000 }, { channel: 'you', text: 'Hi, is this the owner? Quick question.', ts: 2000 }, { channel: 'them', text: 'No thanks, bye', ts: 3000 }];
+  const b = createCallBoundary(() => tr);
+  b.end();
+  tr.push({ channel: 'them', text: 'Hello?', ts: 10000 });
+  assert.strictEqual(fast.fastReply(tr, {}), null, 'the old way: speech from call A hides the pickup');
+  const r = fast.fastReply(b.turns(), {});
+  assert.ok(r && r.id === 'pickup', JSON.stringify(r));
+  assert.match(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), /prof\.fastReply\(callBoundary\.turns\(\)/);
+});
+
+test('copiedAt must be a real calendar day', () => {
+  for (const bad of ['2026-11-31T10:00:00Z', '2026-02-30T10:00:00.000Z', '2026-13-01T10:00:00Z']) assert.strictEqual(paste({ copiedAt: bad }).ok, false, bad);
+  assert.ok(paste({ copiedAt: '2026-12-10T10:00:00Z' }).ok);
 });

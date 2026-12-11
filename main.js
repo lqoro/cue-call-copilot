@@ -1147,7 +1147,7 @@ async function runFeature(mode, userText) {
       if (g) { send('llm:token', { text: g }); send('llm:done', {}); return; }
     }
     if (mode === 'call' && settings.callFastPath !== false) {
-      const q0 = kitNow.prof.fastReply(transcript, { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (lRow ? callListLib.rowContext(lRow) : (settings.callContext || '')) : '' });
+      const q0 = kitNow.prof.fastReply(callBoundary.turns(), { walkthrough: walkthroughOn, profileText: kitNow.profileText(), callList: kitNow.prof.useCallList ? (lRow ? callListLib.rowContext(lRow) : (settings.callContext || '')) : '' });
       const quick = q0 && !callCard.limitBlocks(lRow, q0.text) ? q0 : null; // a card limit holds a ready line back
       if (quick) {
         console.log(`[call-fast] ${quick.id}`);
