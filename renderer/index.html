@@ -22,6 +22,7 @@
       <button class="tb-stop" id="stop-btn" title="Start session" aria-label="Start session">
         <span class="ic"></span><span class="tb-stop-label">Start session</span>
       </button>
+      <button class="tb-check" id="audio-check-btn" title="Check audio: see that Cue hears the other side and you" aria-label="Check audio">Check audio</button>
       <div class="tb-divider"></div>
       <div class="tb-opacity-wrap">
         <button class="tb-opacity" id="opacity-btn" title="Opacity" aria-label="Opacity" aria-expanded="false">
@@ -309,7 +310,7 @@
           Wear headphones. Press Start practice: Cue starts listening, the prospect picks up, and you talk like on a real call (the suggestions show as usual). Press stop (or they hang up) to get coaching on your tone: pace, voice movement, pauses. Practice never goes into your call notes.
         </div>
         </div>
-        <label class="s-label" for="call-profile-select">Call profile <span class="s-hint">who you're calling; switches at the next listen</span></label>
+        <label class="s-label" for="call-profile-select">Call profile <span class="s-hint">who you're calling; switches at the next session</span></label>
         <select id="call-profile-select" class="s-select"></select>
         <div class="s-profile-row">
           <button id="profile-copy" class="s-action">Copy profile</button>
@@ -372,6 +373,7 @@
 
   <script src="icons.js"></script>
   <script src="publik-card.js"></script>
+  <script src="audio-check.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

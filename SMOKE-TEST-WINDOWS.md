@@ -45,8 +45,10 @@ This build was written and unit-tested on a Mac. Everything below needs a real W
 3. Clean install: no `meetings.json` appears in `%APPDATA%\Cue`. Existing install: put a made-up `meetings.json` there, start Cue: it is still there, and `node scripts/upgrade-check.js "%APPDATA%\Cue"` reports it.
 4. Run the clipboard paste, hotkeys, End/Start session, **Clear transcript** and note export checks above.
 5. Desk link, profile addresses: open Cue, change any setting, import the profile, restart Cue, then press **Test Cue connection** on the desk. It must say connected (the profile's desk address must survive Cue's own saved settings).
-6. Desk link, refused card: send a card for business A (Ready shows A), then send a do-not-contact, an old (13 hours) and a damaged card for B from the desk. Each time A must disappear from Cue.
+6. Desk link, refused card: send a card for business A (Ready shows A), then send a do-not-contact, an old (13 hours) and a damaged card for B from the desk. Each time A must disappear from Cue. Also: while a call is live, a bad card must not end it (the desk shows busy); and after a call ended, a bad card must not erase the suggested outcome that has not been tapped yet.
 7. Owner only, same breath: "Speaking. Sam is out right now.", "Speaking, Jane here." and "speaking, this is jane" must stay locked; "This is Sam." followed by "Let me check my calendar" must stay unlocked.
+
+8. **Check audio** (toolbar button): press **Start session**, press **Check audio**, speak: the **You** bar moves; play a video or call your other phone: the **Them** bar moves; both ticks and the green message appear. Unplug or mute one side: the message names the missing side. On a Mac: Screen & System Audio Recording and Microphone must be allowed.
 
 ## What was NOT tested (no Windows PC was available)
 - The setup script itself (PowerShell, winget, installers, shortcut creation).

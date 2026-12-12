@@ -1248,7 +1248,7 @@ async function runFeature(mode, userText) {
     if (def.transcriptRequired && transcript.length === 0) {
       send('llm:error', { message: state.capturing
         ? 'Nothing has been transcribed yet — say something (or let the other side talk) and try again.'
-        : 'Nothing captured yet — press the listen button first so cue can hear the conversation.' });
+        : 'Nothing captured yet — press Start session first so cue can hear the conversation.' });
       return;
     }
 

@@ -32,6 +32,7 @@ Double-click **Speed check.bat**. It measures how long Cue takes from the end of
    **End session** ends the call and starts a clean call boundary, but the live transcript stays in memory (on screen) until you press **Clear transcript** or close Cue. **Clear transcript** empties it.
    Notes are saved in `%APPDATA%\Cue\calls` on this PC, and in the shared folder's `notes-in` if one is set.
    If this PC ever had the full Cue app, an old `meetings.json` may be in `%APPDATA%\Cue`. This build never deletes it by itself. To look: `node scripts/upgrade-check.js "%APPDATA%\Cue"`; add `--remove` only if you are sure it is not your full Cue history.
+   **Check audio** (toolbar): shows two live bars, Them (the other side) and You, and turns green only when Cue hears both. Run it once each day before the first call. It only looks at loudness: nothing is recorded or sent.
 
 If the reply model does not answer within 2.5 seconds, Cue shows the ready line, or nothing, and the call goes on.
 

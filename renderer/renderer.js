@@ -659,6 +659,30 @@
     });
   }
 
+  // ---- Check audio: live levels for "Them" (the other side) and "You", one plain verdict. Levels only; nothing is stored or sent. ----
+  const audioCheck = window.CueAudioCheck ? window.CueAudioCheck.createAudioCheck() : null;
+  function audioTap(side, data) {
+    if (!audioCheck || !audioCheck.running || !data) return;
+    try { audioCheck.feed(side, data instanceof ArrayBuffer ? new Int16Array(data) : new Int16Array(data.buffer || data)); } catch (_) { /* levels are best effort */ }
+  }
+  (function wireAudioCheck() {
+    const btn = document.getElementById('audio-check-btn');
+    if (!btn || !audioCheck) return;
+    let panel = null, timer = null;
+    const close = () => { audioCheck.stop(); if (timer) clearInterval(timer); timer = null; if (panel) { panel.remove(); panel = null; } };
+    const bar = (label) => { const row = document.createElement('div'); row.style.cssText = 'display:flex;align-items:center;gap:8px;margin:4px 0'; const l = document.createElement('span'); l.textContent = label; l.style.cssText = 'width:44px;font-size:12px'; const track = document.createElement('div'); track.style.cssText = 'flex:1;height:8px;background:rgba(255,255,255,0.15);border-radius:4px;overflow:hidden'; const fill = document.createElement('div'); fill.style.cssText = 'height:100%;width:0;background:#888'; track.appendChild(fill); const tick = document.createElement('span'); tick.style.cssText = 'width:14px;font-size:13px'; row.append(l, track, tick); return { row, fill, tick }; };
+    btn.addEventListener('click', () => {
+      if (panel) { close(); return; }
+      audioCheck.start();
+      panel = document.createElement('div'); panel.id = 'audio-check-panel'; panel.setAttribute('role', 'status');
+      panel.style.cssText = 'position:fixed;top:44px;left:8px;right:8px;z-index:50;background:rgba(20,20,24,0.95);color:#fff;border-radius:8px;padding:10px 12px;font-size:13px';
+      const them = bar('Them'), you = bar('You'); const msg = document.createElement('div'); msg.style.cssText = 'margin:6px 0'; const done = document.createElement('button'); done.className = 'cl-btn'; done.textContent = 'Done'; done.addEventListener('click', close);
+      panel.append(them.row, you.row, msg, done); document.body.appendChild(panel);
+      const paint = () => { const st = audioCheck.status(); for (const [side, w] of [['them', them], ['you', you]]) { w.fill.style.width = Math.round(st[side].level * 100) + '%'; w.fill.style.background = st[side].heard ? '#4cc87a' : '#888'; w.tick.textContent = st[side].heard ? '\u2713' : ''; } msg.textContent = st.text; msg.style.color = st.verdict === 'ok' ? '#7be3a1' : (st.verdict === 'listening' || st.verdict === 'idle') ? '#fff' : '#ffb4a8'; };
+      paint(); timer = setInterval(paint, 100);
+    });
+  })();
+
   // ---- capture: mic (renderer side) — uses AudioWorklet (modern, off-main-thread) ----
   let audioCtx = null, micStream = null, micWorklet = null;
   // Generation counter: startMic() awaits getUserMedia, so a second call (or a
@@ -707,7 +731,7 @@
         const source = audioCtx.createMediaStreamSource(micStream);
         micWorklet = new AudioWorkletNode(audioCtx, 'cue-audio-processor');
         micWorklet.port.onmessage = (e) => {
-          cue.micPcm(e.data);
+          audioTap('you', e.data); cue.micPcm(e.data);
         };
         source.connect(micWorklet);
         // Don't connect to destination — we just capture, don't play
@@ -723,7 +747,7 @@
           const f = e.inputBuffer.getChannelData(0);
           const out = new Int16Array(f.length);
           for (let i = 0; i < f.length; i++) { const s = Math.max(-1, Math.min(1, f[i])); out[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
-          cue.micPcm(out.buffer);
+          audioTap('you', out.buffer); cue.micPcm(out.buffer);
         };
         micWorklet = { _legacy: true, proc: micProc, node: micNode, sink };
       }
@@ -806,7 +830,7 @@
         const source = sysCtx.createMediaStreamSource(new MediaStream(tracks));
         sysWorklet = new AudioWorkletNode(sysCtx, 'cue-audio-processor');
         sysWorklet.port.onmessage = (e) => {
-          cue.systemPcm(e.data);
+          audioTap('them', e.data); cue.systemPcm(e.data);
         };
         source.connect(sysWorklet);
         cue.log('system audio: AudioWorklet capturing loopback');
@@ -821,7 +845,7 @@
           const f = e.inputBuffer.getChannelData(0);
           const out = new Int16Array(f.length);
           for (let i = 0; i < f.length; i++) { const s = Math.max(-1, Math.min(1, f[i])); out[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
-          cue.systemPcm(out.buffer);
+          audioTap('them', out.buffer); cue.systemPcm(out.buffer);
         };
         sysWorklet = { _legacy: true, proc: sysProc, node: sysNode, sink };
       }
@@ -1395,7 +1419,7 @@
     sel.innerHTML = '';
     for (const p of r.profiles) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.label; sel.appendChild(o); }
     sel.value = r.active;
-    if (r.live && r.live !== r.active) profileStatus('This listening session still uses the earlier profile; the new one starts at the next listen.');
+    if (r.live && r.live !== r.active) profileStatus('This session still uses the earlier profile; the new one starts at the next session.');
   }
   const profileSelect = document.getElementById('call-profile-select');
   if (profileSelect) profileSelect.addEventListener('change', async () => {
@@ -1404,7 +1428,7 @@
     settings = await cue.settingsSet(settings);
     const label = profileSelect.options[profileSelect.selectedIndex].textContent;
     const live = await cue.captureState().catch(() => null);
-    profileStatus(`Call profile: ${label}. ${live && live.active ? 'It starts at the next listen (this session keeps the old one).' : 'Used from the next listen.'}`);
+    profileStatus(`Call profile: ${label}. ${live && live.active ? 'It starts at the next session (this session keeps the old one).' : 'Used from the next session.'}`);
   });
   // ---- Practice call: Cue plays a prospect, you answer, tone coaching -----
   async function loadPractice() {

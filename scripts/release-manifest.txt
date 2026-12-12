@@ -16,6 +16,7 @@ memory/example-profile.md
 package-lock.json
 package.json
 preload.js
+renderer/audio-check.js
 renderer/audio-worklet-processor.js
 renderer/icons.js
 renderer/index.html
@@ -80,6 +81,7 @@ src/openai-compatible.js
 src/own-key-check.js
 src/profile-context.js
 src/profile-pack.js
+src/profile-settings.js
 src/profile-transfer.js
 src/prompts.js
 src/publik-build.json

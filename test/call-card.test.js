@@ -777,3 +777,74 @@ test('the docs use the words on the screen: Start session / End session', () => 
   assert.ok(!/Stop Listening|\*\*Listen\*\*/.test(docs));
   assert.match(docs, /Start session/);
 });
+
+// ---- Round 8/9 ----
+const profileSettings = require('../src/profile-settings');
+const deepMergeT = (base, over) => { const out = Array.isArray(base) ? base.slice() : { ...base }; for (const k of Object.keys(over || {})) out[k] = over[k] && typeof over[k] === 'object' && !Array.isArray(over[k]) && typeof base[k] === 'object' ? deepMergeT(base[k], over[k]) : over[k]; return out; };
+test('profile settings: fresh install, first save, import, restart: the profile value wins; a value the person set stays theirs', () => {
+  const DEF = { callCloudAllowed: false, deskOrigins: [], opacity: 100 };
+  // 1. fresh install, no profile yet: defaults, then the person changes only opacity
+  let data = profileSettings.mergeSettings(deepMergeT, DEF, {}, null);
+  const next = { ...data, opacity: 80 };
+  next[profileSettings.USER_SET] = profileSettings.markUserSet(data, next, data[profileSettings.USER_SET]);
+  assert.deepStrictEqual(next[profileSettings.USER_SET], ['opacity'], 'only the changed key is a choice');
+  // a save that rewrites the whole object (same values) marks nothing new
+  const again = { ...next }; again[profileSettings.USER_SET] = profileSettings.markUserSet(next, again, next[profileSettings.USER_SET]);
+  assert.deepStrictEqual(again[profileSettings.USER_SET], ['opacity']);
+  // 2. profile imported, restart: the profile's cloud setting and desk addresses win over the saved defaults
+  const prof = { callCloudAllowed: true, deskOrigins: ['https://desk.example.test'] };
+  const restarted = profileSettings.mergeSettings(deepMergeT, DEF, prof, JSON.parse(JSON.stringify(next)));
+  assert.strictEqual(restarted.callCloudAllowed, true); assert.deepStrictEqual(restarted.deskOrigins, prof.deskOrigins); assert.strictEqual(restarted.opacity, 80);
+  // 3. the person turns cloud OFF in Cue, restart: their off wins
+  const off = { ...restarted, callCloudAllowed: false }; off[profileSettings.USER_SET] = profileSettings.markUserSet(restarted, off, restarted[profileSettings.USER_SET]);
+  assert.ok(off[profileSettings.USER_SET].includes('callCloudAllowed'));
+  const again2 = profileSettings.mergeSettings(deepMergeT, DEF, prof, JSON.parse(JSON.stringify(off)));
+  assert.strictEqual(again2.callCloudAllowed, false);
+  // 4. an older settings file (no list) that only holds defaults does not block the profile
+  const legacy = profileSettings.mergeSettings(deepMergeT, DEF, prof, { callCloudAllowed: false, deskOrigins: [], opacity: 100 });
+  assert.strictEqual(legacy.callCloudAllowed, true);
+});
+
+const audioLib = require('../renderer/audio-check');
+test('Check audio: green only when both sides are heard; each missing side gets its own plain fix', () => {
+  let t = 1000;
+  const ac = audioLib.createAudioCheck({ now: () => t });
+  const loud = new Int16Array(1600).fill(8000), quiet = new Int16Array(1600);
+  const run = (them, you, ms) => { for (let i = 0; i < ms / 100; i++) { t += 100; if (them) ac.feed('them', loud); else ac.feed('them', quiet); if (you) ac.feed('you', loud); else ac.feed('you', quiet); } return ac.status(); };
+  assert.strictEqual(ac.status().verdict, 'idle');
+  ac.start(); let st = run(true, false, 1000); assert.strictEqual(st.verdict, 'listening'); assert.match(st.text, /say a few words/i);
+  st = run(true, false, 15000); assert.strictEqual(st.verdict, 'need_you'); assert.match(st.text, /microphone/i);
+  ac.start(); st = run(false, true, 16000); assert.strictEqual(st.verdict, 'need_them'); assert.match(st.text, /other side/i);
+  ac.start(); st = run(true, true, 1000); assert.strictEqual(st.verdict, 'ok'); assert.ok(st.them.heard && st.you.heard); assert.ok(st.them.level > 0.3);
+  ac.start(); t += 5000; st = ac.status(); assert.strictEqual(st.verdict, 'no_audio', 'nothing arrives at all');
+  const html = fs.readFileSync(path.join(root, 'renderer', 'index.html'), 'utf8');
+  assert.match(html, /id="audio-check-btn"[^>]*>Check audio</); assert.match(html, /audio-check\.js/);
+  const rend = fs.readFileSync(path.join(root, 'renderer', 'renderer.js'), 'utf8');
+  assert.match(rend, /audioTap\('you', e\.data\)/); assert.match(rend, /audioTap\('them', e\.data\)/);
+  assert.ok(!/cue\.[a-z]+\([^)]*audioCheck/.test(rend), 'levels never leave the renderer');
+});
+
+test('owner gate: a bare "Speaking" confirms only when nothing else in the turn is about the owner', () => {
+  const Q = ['you', 'May I speak to Sam?'];
+  const st = (x) => card.callState(tt([Q, ['them', x]]), ownerRow).ownerConfirmed;
+  for (const x of ['Speaking. Sam will call you back.', 'Speaking. Sam is traveling.', 'Speaking. Sam left the company.', "Speaking. He's on the phone.", 'Speaking. Sam is my boss.', 'Speaking. I work for Sam.']) assert.strictEqual(st(x), false, x);
+  for (const x of ['Speaking.', 'Speaking. What is this about?', 'Yes, speaking, how can I help?']) assert.strictEqual(st(x), true, x);
+});
+
+test('desk link: a refused card never touches a live call or an unread suggestion; a ready card is cleared', () => {
+  const { b, session, setLive } = mkBridge();
+  const ok = rq(b, 'POST', '/v1/card', { body: fresh() }); assert.strictEqual(ok.status, 200);
+  const id = JSON.parse(ok.body).cardId;
+  // live call: wrong type and oversize get busy, and the session stays
+  setLive(true);
+  assert.strictEqual(rq(b, 'POST', '/v1/card', { body: 'x', type: 'text/plain' }).status, 409);
+  assert.strictEqual(rq(b, 'POST', '/v1/card', { body: 'x'.repeat(card.MAX_RAW + 1) }).status, 409);
+  assert.ok(session.forCard(id).state !== 'unknown', 'the live call is still known');
+  setLive(false);
+  // an ended call keeps its suggestion when a bad card arrives
+  session.observe([{ channel: 'them', text: 'not interested, thanks', ts: Date.now() }]);
+  session.stop([{ channel: 'them', text: 'not interested, thanks', ts: Date.now() }]);
+  assert.strictEqual(session.state(), 'ended');
+  assert.strictEqual(rq(b, 'POST', '/v1/card', { body: 'garbage' }).status, 422);
+  assert.strictEqual(session.state(), 'ended', 'the unread suggestion survives a refused card');
+});

@@ -34,7 +34,8 @@ function createDeskBridge(deps) {
     if (method === 'GET' && p === '/v1/call') { const r = deps.session.forCard(u.searchParams.get('cardId') || ''); return reply(200, r); }
     if (method === 'POST' && (p === '/v1/card' || p === '/v1/clear')) {
       // A refused card clears the earlier one, exactly like a failed paste: Cue never keeps the last business Ready for a new call.
-      const refuse = (raw) => { if (p !== '/v1/card') return; deps.session.drop(); if (typeof deps.refuse === 'function') { try { deps.refuse(raw); } catch (_) { /* the reply still goes out */ } } };
+      const refuse = (raw) => { if (p !== '/v1/card') return; if (deps.session.state() === 'card') deps.session.drop(); if (typeof deps.refuse === 'function') { try { deps.refuse(raw); } catch (_) { /* the reply still goes out */ } } };
+      if (p === '/v1/card' && deps.busy()) return reply(409, { ok: false, code: 'busy' }); // a live call is never touched by a card that is refused anyway
       if (!/^application\/json/i.test(h['content-type'] || '')) { refuse(''); return reply(400, { ok: false, code: 'bad_request' }); }
       const raw = typeof body === 'string' ? body : '';
       if (raw.length > MAX_RAW) { refuse(''); return reply(422, { ok: false, code: 'invalid' }); }

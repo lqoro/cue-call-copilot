@@ -59,7 +59,7 @@ const SAID_SEG = `(?:${SPELL(1)}|${W})`;
 const SAID_LOCAL = `${SAID_SEG}(?:\\s+${JOIN}\\s+${SAID_SEG})*`;
 const EMAIL_PATTERNS = [
   /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\s*(?:\.|\(dot\)|\[dot\])\s*[\w-]+)*/gi,
-  new RegExp(`${SAID_LOCAL}\\s+at\\s+(?:${W}\\s+){0,2}${DOMAIN_AT}(?:\\s+(?:dot|period)\\s+${DOMAIN_AT})+`, 'gi'),
+  new RegExp(`${SAID_LOCAL}\\s+at\\s+(?:${W}\\s+){0,4}${DOMAIN_AT}(?:\\s+(?:dot|period)\\s+${DOMAIN_AT})+`, 'gi'),
   new RegExp(`\\b${DOMAIN}(?:\\s+(?:dot|period)\\s+${DOMAIN}){1,}\\b`, 'gi') // "first dot last", "example dash roofing dot com": any "dot <word>" chain
 ];
 // "dot" chains are mostly addresses ("sam dot roofing"); plain talk about a "dot" is rare in a sales call.

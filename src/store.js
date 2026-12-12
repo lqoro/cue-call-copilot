@@ -8,6 +8,7 @@ const { app } = require('electron');
 const { createFileStore } = require('./settings-store-core');
 const { normalizeBaseUrl } = require('./openai-compatible');
 const edition = require('./edition');
+const profileSettings = require('./profile-settings');
 
 const fileStore = createFileStore(() => app.getPath('userData'), 'cue-data.json');
 
@@ -173,7 +174,7 @@ function load() {
   if (data) return data;
   const loaded = fileStore.load();
   // A handover build's own defaults (build.json "settings") sit between the app defaults and the person's saved settings.
-  data = deepMerge(deepMerge(DEFAULTS, edition.settings || {}), loaded ? loaded.data : {});
+  data = profileSettings.mergeSettings(deepMerge, DEFAULTS, edition.settings || {}, loaded ? loaded.data : null);
   if (loaded && loaded.recoveredFromBackup) save(); // best-effort heal so the corruption doesn't linger
   return data;
 }
@@ -254,6 +255,7 @@ module.exports = {
     const nextSettings = deepMerge(data, patch || {});
     nextSettings.baseUrl = normalizeBaseUrl(nextSettings.baseUrl);
     nextSettings.opacity = clampOpacity(nextSettings.opacity);
+    nextSettings[profileSettings.USER_SET] = profileSettings.markUserSet(data, nextSettings, data[profileSettings.USER_SET]);
     data = nextSettings;
     save();
     return data;
