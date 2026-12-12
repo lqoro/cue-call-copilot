@@ -1299,7 +1299,16 @@
         setTimeout(() => { if (text.textContent === s.notice) card.classList.add('hidden'); }, 6000);
       } else if (s.count) {
         text.textContent = `Call list: ${s.count} businesses. Say "I'm going to call ..." or press Pick.`; choices.classList.add('hidden'); card.classList.remove('hidden');
-      } else { text.textContent = 'No business loaded. On the call desk press Copy for Cue, then Paste call card.'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
+      } else { text.textContent = (s.desk && s.desk.link === 'on') ? 'Waiting for a call from the desk' : 'No business loaded. On the call desk press Copy for Cue, then Paste call card.'; choices.classList.add('hidden'); card.classList.remove('hidden'); }
+      // The desk link: connected note, the suggested outcome (read-only, in the desk's own button words), or the switch.
+      const dk = document.getElementById('cl-desk'), dkOn = document.getElementById('cl-desk-on');
+      if (dk) {
+        const d = s.desk || {};
+        const sg = d.suggestion;
+        dk.textContent = d.connected ? `\u2713 ${d.connected}` : sg ? `Suggested outcome: ${sg.label}${sg.followUpDays != null ? `, follow up in ${sg.followUpDays} day${sg.followUpDays === 1 ? '' : 's'}` : ''}. Tap it on the desk.` : d.link === 'off' ? 'Desk link is off.' : d.link === 'error' ? `Desk link problem: ${d.error}` : '';
+        dk.classList.toggle('hidden', !dk.textContent);
+        if (dkOn) { dkOn.classList.toggle('hidden', !d.link); dkOn.textContent = d.link === 'off' ? 'Turn on desk link' : 'Desk link: on (click to turn off)'; dkOn.dataset.on = d.link === 'off' ? '' : '1'; }
+      }
       // A card waiting for the next call, and the card's own notes and earlier calls (shown here only, never sent to the coach).
       const nx = document.getElementById('cl-next'); if (nx) { nx.textContent = s.next || ''; nx.classList.toggle('hidden', !s.next); }
       const sh = document.getElementById('cl-show'), body = document.getElementById('cl-show-body');
@@ -1316,6 +1325,7 @@
       document.getElementById('cl-undo').classList.toggle('hidden', !s.ready);
       document.getElementById('cl-clear').classList.toggle('hidden', !(s.ready || s.choices));
     }
+    const deskOnBtn = document.getElementById('cl-desk-on'); if (deskOnBtn) deskOnBtn.addEventListener('click', () => cue.deskLink(!deskOnBtn.dataset.on));
     cue.on('calllist:state', render);
     cue.callListState().then(render).catch(() => {});
     // The per-call paste: the button, and Ctrl+V on the overlay when no text box has the keyboard.

@@ -36,6 +36,8 @@ const DEFAULTS = {
   // After each call, distill what worked into cue-memory/learned.jsonl (local model).
   callLearning: true,
   callFastPath: true, // instant ready lines for common objections (src/call-fastpath.js)
+  deskOrigins: [], // https addresses of the call desk allowed to use the desk link; set by the imported profile (build.settings.deskOrigins)
+  deskLink: true, // the call desk may hand this PC's Cue a card over the local desk link (src/desk-bridge.js)
   callNotes: true, // notes after each call + session summary (src/call-session.js)
   callNotesDir: '', // '' = <app folder>/calls
   callNotesSync: '', // scp target for the day's notes, e.g. 'host:/path/to/calls/'

@@ -61,6 +61,9 @@ src/call-walkthrough.js
 src/caller.js
 src/card-flow.js
 src/context.js
+src/desk-bridge.js
+src/desk-outcome.js
+src/desk-session.js
 src/drive-sync.js
 src/edition.js
 src/interview-context.js

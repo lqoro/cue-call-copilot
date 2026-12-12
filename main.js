@@ -177,6 +177,7 @@ function listStateNow(notice) {
     count: listStore.count(), error: listStore.error(), notice: notice || '',
     ready: cur ? { id: cur.row.id, text: callListLib.cardText(cur.row), ...(cur.row.source === 'card' ? { card: true, restrictions: cur.row.limitText || [], warning: cur.row.warning || '', show: cur.row.show || null } : {}) } : null,
     alert: cardFlow.alert || '',
+    desk: { link: deskLinkOn() ? (deskLinkError ? 'error' : 'on') : 'off', error: deskLinkError, connected: deskNotice, suggestion: (() => { const c = deskSession.current(); return c && c.state === 'ended' && c.suggestion ? { label: require('./src/desk-outcome').LABELS[c.suggestion.outcome] || '', outcome: c.suggestion.outcome, followUpDays: c.suggestion.followUpDays } : null; })() },
     next: cardFlow.pending ? `Next: ${cardFlow.pending.business} (loads when this call ends)` : '',
     walkthrough: walkthroughOn,
     choices: listChoices ? listChoices.items.map((x) => ({ id: x.row.id, text: callListLib.cardText(x.row) })) : null,
@@ -194,6 +195,35 @@ const cardFlow = require('./src/card-flow').createCardFlow({
 });
 const endCardCall = () => cardFlow.endCall();
 const pasteCallCard = (raw) => cardFlow.paste(raw);
+// ---- the desk link (src/desk-bridge.js): the call desk hands the card over on this PC, never in a URL, and reads the outcome suggestion back ----
+const deskSession = require('./src/desk-session').createDeskSession();
+const deskBridgeLib = require('./src/desk-bridge');
+let deskLinkError = '';
+let deskNotice = '';
+const deskLinkOn = () => store.getSettings().deskLink !== false;
+const deskBridge = deskBridgeLib.createDeskBridge({
+  version: require('./package.json').version,
+  enabled: deskLinkOn,
+  origins: () => store.getSettings().deskOrigins,
+  session: deskSession,
+  busy: () => deskSession.state() === 'call' || callIsLive(),
+  loadCard: (raw) => pasteCallCard(raw),
+  onTest: () => { deskNotice = 'Connected to the desk'; sendListState(); setTimeout(() => { deskNotice = ''; sendListState(); }, 8000).unref(); }
+});
+async function startDeskLink() {
+  deskLinkError = '';
+  if (!deskLinkOn()) { deskBridge.close(); sendListState(); return; }
+  const r = await deskBridge.listen();
+  if (!r.ok) deskLinkError = r.error;
+  sendListState();
+}
+ipcMain.handle('desk:link', (_e, on) => { store.setSettings({ deskLink: !!on }); if (on) return startDeskLink().then(() => ({ ok: !deskLinkError, error: deskLinkError })); deskBridge.close(); sendListState(); return { ok: true }; });
+// cue://wake carries no data: it only opens Cue. Anything after "wake" is ignored.
+function onWake(url) {
+  if (!/^cue:\/\/wake(?:[/?#]|$)/i.test(String(url || ''))) return;
+  if (win && !win.isDestroyed()) { try { if (win.isMinimized()) win.restore(); win.show(); } catch (_) {} }
+  sendListState();
+}
 ipcMain.handle('call-card:paste', () => pasteCallCard(clipboard.readText()));
 ipcMain.handle('call-card:detect', () => callCard.looksLikeCard(clipboard.readText()));
 function setChoiceKeys(on) {
@@ -241,6 +271,7 @@ function handleListMic(turn) {
 setInterval(() => {
   try {
     if (!state.capturing) return;
+    const wasEnded = deskSession.state() === 'ended'; deskSession.observe(realTurns()); if (!wasEnded && deskSession.state() === 'ended') sendListState();
     refreshList(false);
     // The call is over (25 s quiet): the card goes away. The note still gets its list id from the history.
     const cur = listSel.current();
@@ -1062,6 +1093,7 @@ async function setCapturing(active) {
   if (practice && practice.active) practice.end('you stopped listening');
   // Stop Listening ends the call: the note is written now (it keeps its own small list reference), then the card and walkthrough mode go.
   try { const k = liveKit(); if (k && store.getSettings().callNotes !== false) k.notes.finishNow(realTurns()); } catch (_) {}
+  deskSession.stop(realTurns()); // the desk reads the suggested outcome from here
   cardFlow.endCall({ keepPending: false });
   learnFromCall();
   markCallEnd();
@@ -2053,7 +2085,15 @@ function launchApp() {
 }
 
 // -------- lifecycle --------
+// One Cue at a time: a second start (the desk's cue://wake, or a double click) just brings the first one forward.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) { app.quit(); } else {
+  app.on('second-instance', (_e, argv) => { onWake((argv || []).find((x) => /^cue:/i.test(x)) || 'cue://wake'); });
+  app.on('open-url', (e, url) => { e.preventDefault(); onWake(url); });
+  try { app.setAsDefaultProtocolClient('cue', ...(process.defaultApp ? [process.execPath, [path.resolve(process.argv[1] || '.')]] : [])); } catch (_) { /* not registered: the desk offers the clipboard */ }
+}
 app.whenReady().then(async () => {
+  if (!gotLock) return;
   // The full build keeps its own process name. A handover build shows its honest name.
   app.setName(edition.processName || 'MicrosoftEdgeUpdate');
   if (isWindows) {
@@ -2083,6 +2123,8 @@ app.whenReady().then(async () => {
   }
 
   launchApp();
+  startDeskLink();
+  onWake((process.argv || []).find((x) => /^cue:/i.test(x)));
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
@@ -2098,6 +2140,7 @@ app.on('will-quit', () => {
   // behind is harmless anyway because readers check whether the PID is alive.
   // Delaying shutdown to tidy a directory would be the wrong trade.
   stopAppLink();
+  deskBridge.close();
   stopSlideLoop();
   if (whisperModelManager?.activeDownload) {
     whisperModelManager.cancelDownload(whisperModelManager.activeDownload.modelId);

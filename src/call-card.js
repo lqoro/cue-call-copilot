@@ -165,7 +165,7 @@ function parseCard(raw, { now = Date.now() } = {}) {
   // 3. copiedAt: required, and not from the future.
   if (typeof d.copiedAt !== 'string' || !RE_ISO.test(d.copiedAt) || !validDate(d.copiedAt.slice(0, 10)) || !Number.isFinite(Date.parse(d.copiedAt))) return fail('This call card has no copy time. Press Copy for Cue again.');
   const copied = Date.parse(d.copiedAt);
-  if (copied - now > FUTURE_MS) return fail('This card says it was copied in the future. Check this PC\'s clock, then copy a fresh card.');
+  if (copied - now > FUTURE_MS) return fail('This card says it was copied in the future. Check this PC\'s clock, then copy a fresh card.', { code: 'stale' });
   const warning = now - copied > STALE_MS ? 'This card is more than 12 hours old. Copy a fresh card before dialing.' : '';
 
   // 4. Free text: shown to the caller only. Bounded, scrubbed, never sent to a model.
@@ -280,4 +280,4 @@ function limitedReply(row, text, turns) {
   return { text: t, held: false };
 }
 
-module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, NO_LINE, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };
+module.exports = { looksLikeCard, parseCard, unwrap, limitBlocks, limitedReply, gateReply, callState, NO_LINE, VOICEMAIL_HEARD, MAX_RAW, SUPPORTED_V, STALE_MS, STOPS, LIMITS };

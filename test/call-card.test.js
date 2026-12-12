@@ -523,3 +523,130 @@ test('the caller build keeps no meeting memory: raw call turns never reach meeti
   const readme = fs.readFileSync(path.join(root, 'README-WINDOWS.md'), 'utf8') + fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(!/meetings\.json/.test(readme.replace(/no meetings\.json[^\n]*/gi, '')) || /no meeting/i.test(readme));
 });
+
+// ---- The desk link (src/desk-bridge.js, desk-session.js, desk-outcome.js): contract cue-desk-handoff-v1.md ----
+const deskBridgeLib = require('../src/desk-bridge');
+const { createDeskSession, SILENCE_END_MS } = require('../src/desk-session');
+const { suggestOutcome } = require('../src/desk-outcome');
+const ORIGIN = 'https://desk.example.test';
+const mkBridge = (over = {}) => {
+  const session = createDeskSession({ now: () => over.now ? over.now() : Date.now() });
+  const calls = { loaded: [], tests: 0 };
+  let live = false;
+  const b = deskBridgeLib.createDeskBridge({
+    version: '9.9.9', origins: () => [ORIGIN], enabled: () => over.enabled !== false, session, busy: () => live || session.state() === 'call',
+    loadCard: (raw) => { calls.loaded.push(raw); return { ok: true }; }, onTest: () => { calls.tests++; }, now: () => Date.now(), port: over.port
+  });
+  return { b, session, calls, setLive: (v) => { live = v; } };
+};
+const rq = (b, method, url, { origin = ORIGIN, host = '127.0.0.1:47615', desk = '1', body, type = 'application/json' } = {}) =>
+  b.handle({ method, url, headers: { host, ...(origin ? { origin } : {}), ...(desk ? { 'x-cue-desk': desk } : {}), ...(body !== undefined ? { 'content-type': type } : {}) }, body });
+const fresh = (over = {}) => JSON.stringify(base({ ...isNew, limits: [], copiedAt: new Date().toISOString(), ...over }));
+
+test('desk link: wrong or missing Origin, wrong Host and a missing header are refused, with no CORS headers', () => {
+  const { b } = mkBridge();
+  for (const r of [rq(b, 'GET', '/v1/hello', { origin: 'https://evil.example' }), rq(b, 'GET', '/v1/hello', { origin: '' }), rq(b, 'GET', '/v1/hello', { host: 'evil.example:47615' }), rq(b, 'GET', '/v1/hello', { desk: '' }), rq(b, 'POST', '/v1/card', { body: fresh(), desk: '0' })]) {
+    assert.strictEqual(r.status, 403); assert.ok(!Object.keys(r.headers).some((k) => /^access-control/i.test(k)), JSON.stringify(r.headers));
+  }
+  assert.strictEqual(mkBridge({ enabled: false }).b.handle({ method: 'GET', url: '/v1/hello', headers: { host: '127.0.0.1:47615', origin: ORIGIN, 'x-cue-desk': '1' } }).status, 403, 'switched off');
+  const pre = rq(b, 'OPTIONS', '/v1/card');
+  assert.strictEqual(pre.status, 204);
+  assert.strictEqual(pre.headers['Access-Control-Allow-Origin'], ORIGIN); assert.strictEqual(pre.headers['Access-Control-Allow-Private-Network'], 'true');
+  assert.match(pre.headers['Access-Control-Allow-Headers'], /x-cue-desk/); assert.strictEqual(pre.headers['Vary'], 'Origin');
+  assert.strictEqual(rq(b, 'GET', '/v1/hello', { host: 'localhost:47615' }).status, 200);
+});
+
+test('desk link: hello, a good card, and every refusal code (stale, stop, invalid, busy, too big, wrong type)', () => {
+  const { b, calls, setLive, session } = mkBridge();
+  const hello = JSON.parse(rq(b, 'GET', '/v1/hello').body);
+  assert.deepStrictEqual(hello, { app: 'cue', api: 1, version: '9.9.9', state: 'idle' });
+  const ok = rq(b, 'POST', '/v1/card', { body: fresh() });
+  assert.strictEqual(ok.status, 200); const id = JSON.parse(ok.body).cardId; assert.match(id, /^[0-9a-f]{32}$/);
+  assert.strictEqual(calls.loaded.length, 1); assert.strictEqual(session.state(), 'card');
+  const code = (r) => JSON.parse(r.body).code;
+  const stale = rq(b, 'POST', '/v1/card', { body: fresh({ copiedAt: new Date(Date.now() - 20 * 3600000).toISOString() }) });
+  assert.strictEqual(stale.status, 422); assert.strictEqual(code(stale), 'stale');
+  assert.strictEqual(code(rq(b, 'POST', '/v1/card', { body: fresh({ copiedAt: new Date(Date.now() + 3 * 3600000).toISOString() }) })), 'stale');
+  assert.strictEqual(code(rq(b, 'POST', '/v1/card', { body: fresh({ stops: ['do_not_contact'] }) })), 'stop');
+  assert.strictEqual(code(rq(b, 'POST', '/v1/card', { body: fresh({ extra: 1 }) })), 'invalid');
+  assert.strictEqual(code(rq(b, 'POST', '/v1/card', { body: 'x'.repeat(12001) })), 'invalid');
+  assert.strictEqual(rq(b, 'POST', '/v1/card', { body: fresh(), type: 'text/plain' }).status, 400);
+  assert.strictEqual(calls.loaded.length, 1, 'refused cards never reach Cue');
+  setLive(true);
+  const busy = rq(b, 'POST', '/v1/card', { body: fresh() }); assert.strictEqual(busy.status, 409); assert.strictEqual(code(busy), 'busy');
+  assert.strictEqual(calls.loaded.length, 1);
+});
+
+test('desk link: the test card is shown as "connected" and never loaded or noted; a wrong cardId is unknown; clear works', () => {
+  const { b, calls, session } = mkBridge();
+  const t = rq(b, 'POST', '/v1/card', { body: fresh({ business: 'Cue Connection Test', phone: '(555) 010-0199', contact: '', trade: '', city: '', notes: [], history: [] }) });
+  assert.strictEqual(t.status, 200); assert.strictEqual(calls.tests, 1); assert.strictEqual(calls.loaded.length, 0); assert.strictEqual(session.state(), 'idle');
+  const id = JSON.parse(rq(b, 'POST', '/v1/card', { body: fresh() }).body).cardId;
+  assert.deepStrictEqual(JSON.parse(rq(b, 'GET', '/v1/call?cardId=' + id).body), { state: 'ready', suggestion: null });
+  for (const bad of ['', 'abc', 'f'.repeat(32), id.slice(0, 31) + (id.endsWith('0') ? '1' : '0')]) assert.strictEqual(JSON.parse(rq(b, 'GET', '/v1/call?cardId=' + bad).body).state, 'unknown');
+  assert.strictEqual(rq(b, 'POST', '/v1/clear', { body: JSON.stringify({ cardId: id }) }).status, 200);
+  assert.strictEqual(JSON.parse(rq(b, 'GET', '/v1/call?cardId=' + id).body).state, 'unknown');
+});
+
+test('desk link: ended comes from Stop or 60 s of silence; the suggestion is only a code and a number of days', () => {
+  let t = 1000000;
+  const mk = () => { const s = createDeskSession({ now: () => t }); const id = s.newCard({ limits: [] }); return { s, id }; };
+  let { s, id } = mk();
+  s.observe([{ channel: 'you', text: 'Hi', ts: t + 1000 }, { channel: 'them', text: 'Hello, sure, send me the details', ts: t + 2000 }]);
+  assert.strictEqual(s.forCard(id).state, 'call');
+  t += 30000; s.observe([{ channel: 'them', text: 'send me the details', ts: 1002000 }]); assert.strictEqual(s.forCard(id).state, 'call');
+  t += SILENCE_END_MS; s.observe([{ channel: 'them', text: 'send me the details', ts: 1002000 }]);
+  const r = s.forCard(id); assert.strictEqual(r.state, 'ended'); assert.deepStrictEqual(r.suggestion, { outcome: 'interested', followUpDays: 2 });
+  assert.deepStrictEqual(Object.keys(r.suggestion).sort(), ['followUpDays', 'outcome']);
+  ({ s, id } = mk()); s.stop([]); assert.deepStrictEqual(s.forCard(id), { state: 'ended', suggestion: { outcome: 'no_answer', followUpDays: 1 } });
+  ({ s, id } = mk()); s.stop([{ channel: 'them', text: 'Please take me off your list', ts: t + 5 }]); assert.strictEqual(s.forCard(id).suggestion.outcome, 'do_not_contact');
+  ({ s, id } = mk()); s.observe([{ channel: 'them', text: 'old call', ts: t - 5000 }]); assert.strictEqual(s.forCard(id).state, 'ready', 'turns from before the card do not count');
+  assert.strictEqual(s.clear(id), true);
+});
+
+test('desk link: outcome rules (voicemail by limit, wrong number, not interested, not now, unsure) and no text leaves', () => {
+  const th = (...xs) => xs.map((text, i) => ({ channel: 'them', text, ts: i }));
+  const o = (xs, limits) => suggestOutcome(th(...xs), limits);
+  assert.strictEqual(o(['Please leave a message after the tone']).outcome, 'voicemail');
+  assert.strictEqual(o(['Please leave a message after the tone'], ['no_voicemail']).outcome, 'no_answer');
+  assert.strictEqual(o(["Sorry, wrong number"]).outcome, 'wrong_number');
+  assert.strictEqual(o(["We're all set, no thanks"]).outcome, 'not_interested');
+  assert.deepStrictEqual(o(['Call me back next week']), { outcome: 'not_now', followUpDays: 7 });
+  assert.strictEqual(o(['Hmm okay']).outcome, 'unsure');
+  assert.strictEqual(o(['Not interested, but stop calling us']).outcome, 'do_not_contact');
+  assert.deepStrictEqual(Object.keys(o(['sure, tell me more'])).sort(), ['followUpDays', 'outcome']);
+});
+
+test('desk link: a real local server answers on loopback, refuses a foreign Origin, and the code never logs a card', async () => {
+  const http = require('http');
+  const port = 47620 + Math.floor(Math.random() * 300);
+  const session = createDeskSession();
+  const bridge = deskBridgeLib.createDeskBridge({ version: '1', origins: () => [ORIGIN], enabled: () => true, session, busy: () => false, loadCard: () => ({ ok: true }), onTest: () => {}, port });
+  const res = await bridge.listen(); assert.ok(res.ok, JSON.stringify(res));
+  const get = (origin) => new Promise((resolve, reject) => { const q = http.request({ host: '127.0.0.1', port, path: '/v1/hello', headers: { Origin: origin, 'X-Cue-Desk': '1' } }, (r) => { let d = ''; r.on('data', (c) => { d += c; }); r.on('end', () => resolve({ status: r.statusCode, d, h: r.headers })); }); q.on('error', reject); q.end(); });
+  try {
+    const good = await get(ORIGIN); assert.strictEqual(good.status, 200); assert.strictEqual(good.h['access-control-allow-origin'], ORIGIN);
+    const bad = await get('https://evil.example'); assert.strictEqual(bad.status, 403); assert.ok(!bad.h['access-control-allow-origin']);
+  } finally { bridge.close(); }
+  const src = fs.readFileSync(path.join(root, 'src', 'desk-bridge.js'), 'utf8') + fs.readFileSync(path.join(root, 'src', 'desk-session.js'), 'utf8');
+  assert.ok(!/console\.|writeFile|appendFile/.test(src), 'no logging, no files');
+  assert.match(src, /listen\(port, '127\.0\.0\.1'/);
+});
+
+test('desk link wiring: cue://wake carries no data, one instance only, stop ends the desk call, the switch can be turned off', () => {
+  const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  assert.match(main, /\^cue:\\\/\\\/wake\(\?:\[\/\?#\]\|\$\)/);
+  assert.match(main, /requestSingleInstanceLock/); assert.match(main, /setAsDefaultProtocolClient\('cue'/);
+  assert.match(main, /deskSession\.stop\(realTurns\(\)\);[^\n]*\n\s*cardFlow\.endCall\(\{ keepPending: false \}\)/);
+  assert.match(main, /enabled: deskLinkOn/);
+  const onWake = main.match(/function onWake\(url\) \{[\s\S]*?\n\}/)[0];
+  assert.ok(!/card|paste|clipboard|query|search/i.test(onWake.replace(/\/\/[^\n]*/g, '')), 'wake does nothing with data');
+  const rend = fs.readFileSync(path.join(root, 'renderer', 'renderer.js'), 'utf8');
+  assert.match(rend, /Waiting for a call from the desk/); assert.match(rend, /Suggested outcome:/);
+});
+
+test('desk link: with no origin in the profile nothing is allowed; odd origins (wildcard, path, plain http, userinfo) are dropped', () => {
+  const none = deskBridgeLib.createDeskBridge({ version: '1', origins: () => [], enabled: () => true, session: createDeskSession(), busy: () => false, loadCard: () => ({ ok: true }), onTest: () => {} });
+  assert.strictEqual(rq(none, 'GET', '/v1/hello').status, 403);
+  assert.deepStrictEqual(deskBridgeLib.cleanOrigins(['https://desk.example.test', 'https://*.example.test', 'https://desk.example.test/path', 'http://desk.example.test', 'https://user@desk.example.test', 'http://localhost:8741', 7, null]), ['https://desk.example.test', 'http://localhost:8741']);
+});

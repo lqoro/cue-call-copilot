@@ -45,6 +45,15 @@ If the reply model does not answer within 2.5 seconds, Cue shows the ready line,
 - The card's id (`card-<business>`) is only a label for the note and is not unique: two businesses with the same name share it. The phone number is what tells them apart.
 - No screenshots. No keys or sign-ins.
 
+## The desk link (one-click handoff from the call desk)
+
+- When the call desk's **Call** button is pressed, the desk page hands the call card to Cue **on this PC only** (a small listener on `127.0.0.1`, port 47615, reachable only from this computer). The card is never put in a web address, so it is not in the browser history, and it does not use the clipboard. If Cue is not running, the desk can open it with `cue://wake`; that link carries no data and only opens Cue.
+- Only the desk addresses written in your imported profile (`build.settings.deskOrigins`) are accepted, only with the desk's own header, and every card goes through the same strict check as a pasted one. Nothing is logged: the card is not written to any file.
+- After the call (Stop Listening, or 60 seconds of silence once someone spoke) Cue suggests an outcome from what was said, by fixed word rules on this PC, no model and nothing sent anywhere. It shows the suggestion under the card in the desk's own button words and passes only the outcome name and a number of days back to the desk. You tap the outcome on the desk, not in Cue.
+- Cue shows **Waiting for a call from the desk** when idle, and **Connected to the desk** for a few seconds when the desk's "Test Cue connection" works (no note is written for a test).
+- The **Desk link** button in the Cue card area turns it off and on (**Turn on desk link** when it is off); the clipboard path (Copy for Cue, then Ctrl+Alt+V) keeps working.
+- The first time, Chrome or Edge asks "Look for and connect to devices on your local network?": click **Allow** once. Open Cue once so Windows learns the `cue://` link. Chrome and Edge are the supported browsers.
+
 ## If something does not work
 
 | What you see | What to do |
