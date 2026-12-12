@@ -205,10 +205,12 @@ const deskLinkOn = () => store.getSettings().deskLink !== false;
 const deskBridge = deskBridgeLib.createDeskBridge({
   version: require('./package.json').version,
   enabled: deskLinkOn,
-  origins: () => store.getSettings().deskOrigins,
+  // the profile's own addresses always count, even after Cue's saved settings (an early save holds the empty default)
+  origins: () => [...new Set([...(store.getSettings().deskOrigins || []), ...((edition.settings && edition.settings.deskOrigins) || [])])],
   session: deskSession,
   busy: () => deskSession.state() === 'call' || callIsLive(),
   loadCard: (raw) => pasteCallCard(raw),
+  refuse: (raw) => pasteCallCard(raw),
   onTest: () => { deskNotice = 'Connected to the desk'; sendListState(); setTimeout(() => { deskNotice = ''; sendListState(); }, 8000).unref(); }
 });
 async function startDeskLink() {

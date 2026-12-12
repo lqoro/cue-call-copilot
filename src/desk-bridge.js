@@ -12,7 +12,7 @@ const TEST_BUSINESS = 'Cue Connection Test';
 const json = (status, body, headers) => ({ status, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(headers || {}) } });
 
 /**
- * deps: { version, enabled(): bool, origins(): [string], session, loadCard(raw): result of the paste, busy(): bool, onTest(): void, port? }
+ * deps: { version, enabled(): bool, origins(): [string], session, loadCard(raw): result of the paste, refuse(raw): clears the earlier card like a failed paste, busy(): bool, onTest(): void, port? }
  * handle({ method, url, headers, body }) -> { status, body, headers }  (pure: no sockets)
  */
 function createDeskBridge(deps) {
@@ -33,9 +33,11 @@ function createDeskBridge(deps) {
     if (method === 'GET' && p === '/v1/hello') return reply(200, { app: 'cue', api: 1, version: deps.version, state: deps.session.state() });
     if (method === 'GET' && p === '/v1/call') { const r = deps.session.forCard(u.searchParams.get('cardId') || ''); return reply(200, r); }
     if (method === 'POST' && (p === '/v1/card' || p === '/v1/clear')) {
-      if (!/^application\/json/i.test(h['content-type'] || '')) return reply(400, { ok: false, code: 'bad_request' });
+      // A refused card clears the earlier one, exactly like a failed paste: Cue never keeps the last business Ready for a new call.
+      const refuse = (raw) => { if (p !== '/v1/card') return; deps.session.drop(); if (typeof deps.refuse === 'function') { try { deps.refuse(raw); } catch (_) { /* the reply still goes out */ } } };
+      if (!/^application\/json/i.test(h['content-type'] || '')) { refuse(''); return reply(400, { ok: false, code: 'bad_request' }); }
       const raw = typeof body === 'string' ? body : '';
-      if (raw.length > MAX_RAW) return reply(422, { ok: false, code: 'invalid' });
+      if (raw.length > MAX_RAW) { refuse(''); return reply(422, { ok: false, code: 'invalid' }); }
       if (p === '/v1/clear') {
         let d; try { d = JSON.parse(raw); } catch (_) { return reply(400, { ok: false, code: 'bad_request' }); }
         deps.session.clear(d && typeof d.cardId === 'string' ? d.cardId : '');
@@ -43,11 +45,11 @@ function createDeskBridge(deps) {
       }
       if (deps.busy()) return reply(409, { ok: false, code: 'busy' });
       const r = parseCard(raw, { now: (deps.now || Date.now)() });
-      if (!r.ok) return reply(422, { ok: false, code: r.stop ? 'stop' : r.code === 'stale' ? 'stale' : 'invalid' });
-      if (r.warning) return reply(422, { ok: false, code: 'stale' }); // the desk stamps copiedAt at the moment of Call: an old card is a stale one
+      if (!r.ok) { refuse(raw); return reply(422, { ok: false, code: r.stop ? 'stop' : r.code === 'stale' ? 'stale' : 'invalid' }); }
+      if (r.warning) { refuse(''); return reply(422, { ok: false, code: 'stale' }); } // the desk stamps copiedAt at the moment of Call: an old card is a stale one
       if (r.row.business === TEST_BUSINESS) { deps.onTest(); return reply(200, { ok: true, cardId: 'test', test: true }); }
       const loaded = deps.loadCard(raw);
-      if (!loaded || !loaded.ok) return reply(422, { ok: false, code: 'invalid' });
+      if (!loaded || !loaded.ok) { deps.session.drop(); return reply(422, { ok: false, code: 'invalid' }); }
       return reply(200, { ok: true, cardId: deps.session.newCard(r.row) });
     }
     return reply(404, { ok: false, code: 'not_found' });

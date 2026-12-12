@@ -25,7 +25,7 @@ function createDeskSession({ now = Date.now, id = () => crypto.randomBytes(16).t
     drop() { cur = null; },
     state() { return cur ? (cur.state === 'ready' ? 'card' : cur.state) : 'idle'; }, // idle | card | call | ended
     forCard(cardId) {
-      if (!cur || typeof cardId !== 'string' || cardId.length !== 32 || !crypto.timingSafeEqual(Buffer.from(cardId), Buffer.from(cur.cardId))) return { state: 'unknown', suggestion: null };
+      if (!cur || typeof cardId !== 'string' || !/^[0-9a-f]{32}$/.test(cardId) || !/^[0-9a-f]{32}$/.test(cur.cardId) || !crypto.timingSafeEqual(Buffer.from(cardId), Buffer.from(cur.cardId))) return { state: 'unknown', suggestion: null };
       return { state: cur.state, suggestion: cur.state === 'ended' ? cur.suggestion : null };
     },
     current() { return cur ? { state: cur.state, suggestion: cur.suggestion } : null }

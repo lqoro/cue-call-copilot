@@ -713,3 +713,67 @@ test('the caller build never deletes a full-app meetings.json; removal is explic
   assert.strictEqual(good.removed, true); assert.ok(!fs.existsSync(file));
   fs.rmSync(dir, { recursive: true });
 });
+
+// ---- Round 7 ----
+test('desk link with the REAL card flow: a refused card (stop, stale, invalid, wrong type) clears the earlier card', () => {
+  const mk = () => {
+    const x = flow(); const session = createDeskSession({});
+    const b = deskBridgeLib.createDeskBridge({ version: '1', origins: () => [ORIGIN], enabled: () => true, session, busy: () => false, loadCard: (r) => x.f.paste(r), refuse: (r) => x.f.paste(r), onTest() {}, now: () => NOW });
+    return { x, b, session };
+  };
+  const good = (o) => JSON.stringify(base({ ...isNew, limits: [], copiedAt: new Date(NOW - 1000).toISOString(), ...o }));
+  const cases = {
+    stop: good({ business: 'Beta', stops: ['hold'] }),
+    stale: good({ business: 'Beta', copiedAt: new Date(NOW - 13 * 3600000).toISOString() }),
+    invalid: '{"cue":"call-card","v":2,"extra":1}',
+    garbage: 'not json at all'
+  };
+  for (const [name, body] of Object.entries(cases)) {
+    const { x, b, session } = mk();
+    assert.strictEqual(rq(b, 'POST', '/v1/card', { body: good({ business: 'Alpha' }) }).status, 200, name);
+    assert.strictEqual(x.sel.current().row.business, 'Alpha');
+    const r = rq(b, 'POST', '/v1/card', { body });
+    assert.strictEqual(r.status, 422, name);
+    assert.strictEqual(x.sel.current(), null, name + ': Alpha must not stay Ready');
+    assert.strictEqual(session.state(), 'idle', name);
+  }
+  const { x, b } = mk();
+  rq(b, 'POST', '/v1/card', { body: good({ business: 'Alpha' }) });
+  assert.strictEqual(rq(b, 'POST', '/v1/card', { body: good({ business: 'Beta' }), type: 'text/plain' }).status, 400);
+  assert.strictEqual(x.sel.current(), null, 'wrong content type also clears');
+});
+
+test('desk link: a malformed multi-byte cardId is "unknown", not a 500', () => {
+  const { b, session } = mkBridge();
+  session.newCard(card.parseCard(fresh(), { now: Date.now() }).row);
+  const r = rq(b, 'GET', '/v1/call?cardId=' + encodeURIComponent('é'.repeat(32)));
+  assert.strictEqual(r.status, 200); assert.strictEqual(JSON.parse(r.body).state, 'unknown');
+});
+
+test('the profile desk addresses count even when Cue saved an empty list (main wiring)', () => {
+  const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+  assert.match(main, /origins: \(\) => \[\.\.\.new Set\(\[\.\.\.\(store\.getSettings\(\)\.deskOrigins \|\| \[\]\), \.\.\.\(\(edition\.settings && edition\.settings\.deskOrigins\) \|\| \[\]\)\]\)\]/);
+});
+
+test('owner gate: an absent owner in the same turn, a name after "speaking", and lowercase names stay locked; a real owner keeps the line', () => {
+  const Q = ['you', 'May I speak to Sam?'];
+  const row = { owner: 'Sam Rivera', limits: ['owner_only'] };
+  const st = (a) => card.callState(tt(a), row).ownerConfirmed;
+  for (const x of ['Speaking. Sam is out right now.', 'Speaking. Sam is at lunch.', 'Speaking. He is on a job.', 'Speaking, Jane here.', 'Speaking, Jane.', 'speaking, this is jane', 'Jane Doe speaking.']) assert.strictEqual(st([Q, ['them', x]]), false, x);
+  for (const x of ['Speaking.', 'Speaking, how can I help?', 'Speaking. Who is this?', 'Yes, speaking.', 'Sam Rivera speaking.', 'Sam Rivera here.', 'Speaking. What is this regarding?']) assert.strictEqual(st([Q, ['them', x]]), true, x);
+  for (const more of ['Let me check my calendar', 'Let me get a pen', 'Let me see, we do about forty roofs']) assert.strictEqual(st([Q, ['them', 'This is Sam.'], ['them', more]]), true, more);
+  assert.strictEqual(st([Q, ['them', 'Speaking.'], ['them', 'Let me get him.']]), false);
+});
+
+test('a spoken address with extra words before the dot is masked whole', () => {
+  assert.strictEqual(scrubLib.scrubContact('send it to sam at roofing co dot net please'), 'send it to [email] please');
+  assert.strictEqual(scrubLib.scrubContact('meet at the shop at 3 pm'), 'meet at the shop at 3 pm');
+});
+
+test('the docs use the words on the screen: Start session / End session', () => {
+  const ui = fs.readFileSync(path.join(root, 'renderer', 'renderer.js'), 'utf8');
+  assert.match(ui, /End session/);
+  const docs = fs.readFileSync(path.join(root, 'README-WINDOWS.md'), 'utf8') + fs.readFileSync(path.join(root, 'SMOKE-TEST-WINDOWS.md'), 'utf8');
+  assert.ok(!/Stop Listening|\*\*Listen\*\*/.test(docs));
+  assert.match(docs, /Start session/);
+});
