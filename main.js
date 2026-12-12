@@ -43,6 +43,7 @@ const publik = require('./src/publik');
 const publikBuild = publik.loadBuildConfig();
 const { createMeetingStore } = require('./src/meetings');
 const { createMeetingMemory } = require('./src/meeting-memory');
+const legacyHistory = require('./src/legacy-history');
 const {
   hashRGBA,
   shouldEmitSlide,
@@ -2008,7 +2009,10 @@ function launchApp() {
 
   // The caller build keeps NO meeting memory: it would save every call's raw turns (numbers, addresses) in meetings.json and send them to a chat model.
   if (edition.edition !== 'full') {
-    try { fs.unlinkSync(path.join(app.getPath('userData'), 'meetings.json')); } catch (e) { /* none */ }
+    // It may be the full Cue app's history (same data folder): never delete it here. Report it; removal is an explicit step (scripts/upgrade-check.js --remove).
+    const old = legacyHistory.check(app.getPath('userData'));
+    if (old.error) console.warn(`[caller] could not check for old meeting history: ${old.error}`);
+    else if (old.found) { console.warn(`[caller] ${old.file} exists and is not used by this build; left alone`); setTimeout(() => send('status', { message: 'An old meeting history file is on this PC. This build does not use it and did not touch it.' }), 4000); }
   } else {
     meetingMemory = createMeetingMemory({
       store: createMeetingStore({ file: path.join(app.getPath('userData'), 'meetings.json'), debounceMs: 1500 }),

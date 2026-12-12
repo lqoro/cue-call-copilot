@@ -516,7 +516,8 @@ test('more voicemail greetings are recognised, but a gatekeeper saying "unavaila
 
 test('the caller build keeps no meeting memory: raw call turns never reach meetings.json or a chat model', () => {
   const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
-  assert.match(main, /if \(edition\.edition !== 'full'\) \{\s*try \{ fs\.unlinkSync\(path\.join\(app\.getPath\('userData'\), 'meetings\.json'\)\)/);
+  assert.match(main, /if \(edition\.edition !== 'full'\) \{[^}]*legacyHistory\.check\(app\.getPath\('userData'\)\)/);
+  assert.ok(!/unlinkSync\(path\.join\(app\.getPath\('userData'\), 'meetings\.json'\)\)/.test(main), 'startup never deletes meetings.json');
   const create = main.indexOf('meetingMemory = createMeetingMemory(');
   assert.ok(create > main.indexOf("if (edition.edition !== 'full') {") && /\} else \{\s*meetingMemory = createMeetingMemory/.test(main), 'created only in the full build');
   assert.match(main, /if \(meetingMemory && !turn\.practice/, 'every use is null-guarded');
@@ -649,4 +650,66 @@ test('desk link: with no origin in the profile nothing is allowed; odd origins (
   const none = deskBridgeLib.createDeskBridge({ version: '1', origins: () => [], enabled: () => true, session: createDeskSession(), busy: () => false, loadCard: () => ({ ok: true }), onTest: () => {} });
   assert.strictEqual(rq(none, 'GET', '/v1/hello').status, 403);
   assert.deepStrictEqual(deskBridgeLib.cleanOrigins(['https://desk.example.test', 'https://*.example.test', 'https://desk.example.test/path', 'http://desk.example.test', 'https://user@desk.example.test', 'http://localhost:8741', 7, null]), ['https://desk.example.test', 'http://localhost:8741']);
+});
+
+// ---- Round 6 ----
+const legacy = require('../src/legacy-history');
+const scrubLib = require('../src/note-scrub');
+const tt = (a) => a.map(([c, t], i) => ({ channel: c, text: t, ts: i + 1 }));
+const ownerRow = { owner: 'Sam', limits: ['owner_only'] };
+const confirmedAfter = (a) => card.callState(tt(a), ownerRow).ownerConfirmed;
+
+test('owner gate: "Speaking, this is Jane" after asking for Sam stays locked; "Speaking with Jane" after a business question stays locked', () => {
+  assert.strictEqual(confirmedAfter([['you', 'May I speak to Sam?'], ['them', 'Speaking, this is Jane. How can I help?']]), false);
+  assert.strictEqual(confirmedAfter([['you', 'Is this the business?'], ['them', 'Speaking with Jane.']]), false);
+  assert.strictEqual(confirmedAfter([['you', 'Is this the business?'], ['them', 'Speaking.']]), false, 'a bare speaking only answers a question for the owner');
+  assert.strictEqual(confirmedAfter([['you', 'May I speak to Sam?'], ['them', 'Speaking.']]), true);
+  assert.strictEqual(confirmedAfter([['you', 'Is Sam there?'], ['them', 'This is Sam, what is this about?']]), true);
+});
+test('owner gate: "Actually, I am not Sam" withdraws; "My son runs the crew" does not; "I am his son" does', () => {
+  assert.strictEqual(confirmedAfter([['you', 'May I speak to Sam?'], ['them', 'Speaking.'], ['them', "Actually, I'm not Sam."]]), false);
+  assert.strictEqual(confirmedAfter([['you', 'May I speak to Sam?'], ['them', 'Speaking.'], ['them', 'My son runs the crew.']]), true);
+  assert.strictEqual(confirmedAfter([['you', 'May I speak to Sam?'], ['them', 'Speaking.'], ['them', "I'm his son."]]), false);
+});
+
+test('a phone cue beats the price rule: "My phone number is 2,025,550,101" reaches no prompt and neither readable note; prices and counts stay', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cue-phone-'));
+  let prompt = ''; const exported = [];
+  const llm = { ready: true, provider: 'x', stream: async ({ turns }) => { prompt = turns[0].text; return JSON.stringify({ business: 'Acme', outcome: 'callback', reached: true, summary: ['My phone number is 2,025,550,101', 'Jobs run 2,500 dollars and 150 jobs a year'], nextStep: { what: 'call 2,025,550,101', when: '' }, objections: [] }); } };
+  const sess = createCallNotes({ callsDir: dir, memDir: dir, notesLLM: () => llm, fallbackLLM: () => null, getListRef: () => ({ list_business: 'Acme', list_phone: '2145550199' }), setTimer: () => 0, clearTimer: () => {}, exportNote: (x) => exported.push(x) });
+  const tr = [{ channel: 'them', text: 'My phone number is 2,025,550,101. Jobs run 2,500 dollars and we do 150 jobs a year.', ts: 5000 }, { channel: 'you', text: 'Got it, thank you', ts: 6000 }, { channel: 'them', text: 'Great, talk soon', ts: 7000 }];
+  const coach = scrub.scrubTurns(tr).map((x) => x.text).join(' ');
+  assert.ok(!/2,025,550,101|550/.test(coach), 'the coach prompt text: ' + coach);
+  assert.match(coach, /2,500 dollars/); assert.match(coach, /150 jobs a year/);
+  return sess.finishNow(tr).then(() => {
+    assert.ok(prompt && !/2,025,550,101|550,101/.test(prompt), 'notes prompt: ' + prompt);
+    assert.match(prompt, /2,500 dollars/); assert.match(prompt, /150 jobs a year/);
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n');
+    assert.ok(!/2,025,550,101|550,101/.test(files), files);
+    const ex = drive.buildExport(exported[0].note, exported[0]);
+    assert.ok(!/2,025,550,101|550,101/.test(ex.md));
+    assert.match(files, /2,500 dollars/); assert.match(ex.md, /150 jobs a year/);
+  });
+});
+test('spelled short email labels are masked whole', () => {
+  for (const x of ['sam at h p dot com', 's a m underscore j at h p dot com', 'sam_j at h p dot com']) {
+    const out = scrubLib.scrubContact(`email me: ${x} thanks`);
+    assert.strictEqual(out, 'email me: [email] thanks', x);
+  }
+});
+
+test('the caller build never deletes a full-app meetings.json; removal is explicit and a failure is reported', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cue-legacy-'));
+  const file = path.join(dir, 'meetings.json');
+  fs.writeFileSync(file, JSON.stringify([{ id: 'm1', title: 'full app meeting' }]));
+  const st = legacy.check(dir);
+  assert.ok(st.found && st.count === 1 && !st.callerStamped);
+  assert.ok(fs.existsSync(file), 'check never deletes');
+  const failing = { ...fs, unlinkSync() { throw new Error('EPERM: simulated'); } };
+  const bad = legacy.remove(dir, failing);
+  assert.strictEqual(bad.removed, false); assert.match(bad.error, /EPERM/);
+  assert.ok(fs.existsSync(file), 'a failed removal leaves the file and says so');
+  const good = legacy.remove(dir);
+  assert.strictEqual(good.removed, true); assert.ok(!fs.existsSync(file));
+  fs.rmSync(dir, { recursive: true });
 });

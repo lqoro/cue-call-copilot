@@ -33,8 +33,9 @@ const SEP = '[\\s,.?!()\\-]+';
 const DIGIT_TOKEN = `(?:\\b(?:${DW})\\b|\\d+)`;
 const DIGIT_RUN = new RegExp(`${DIGIT_TOKEN}(?:${SEP}${DIGIT_TOKEN})*`, 'gi');
 const WORD_VAL = { zero: 1, oh: 1, o: 1, one: 1, two: 1, three: 1, four: 1, five: 1, six: 1, seven: 1, eight: 1, nine: 1, double: 1, triple: 2 };
-// Money and volume stay: a number touching $, dollars/bucks/grand/k, a thousands comma, or a count of jobs/trucks.
-const MONEY = /\b\d[\d,]*(?:\.\d+)?\s*(?:dollars?|bucks?|grand|k)\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b\d+\s+(?:jobs?|trucks?|crews?|customers?|clients?|leads?|employees|guys|techs?|roofs?|estimates?|installs?)\b(?:\s+(?:a|per|each|every)\s+(?:year|month|week|day))?/gi;
+// Money and volume stay only with real price or count words: $, dollars/bucks/grand/k, "2,500 a job", or a count of jobs/trucks. A bare thousands-comma number is NOT enough ("2,025,550,101").
+// A phone cue ("my phone number is", "call me at", "my cell") before a number overrides all of that.
+const MONEY = /\b\d[\d,]*(?:\.\d+)?\s*(?:dollars?|bucks?|grand|k)\b|\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\s+(?:a|per|each|every)\s+(?:job|roof|year|month|week|day|install|estimate|customer|lead)\b|\b\d+\s+(?:jobs?|trucks?|crews?|customers?|clients?|leads?|employees|guys|techs?|roofs?|estimates?|installs?)\b(?:\s+(?:a|per|each|every)\s+(?:year|month|week|day))?/gi;
 const PROTECT = [PRICE, /\b\d{4}-\d{2}-\d{2}\b/g, MONEY];
 const WINDOW_MS = 60000;
 const tokensOf = (run) => run.split(new RegExp(SEP)).filter(Boolean);
@@ -48,15 +49,23 @@ const isYear = (run) => /^(?:19|20)\d{2}$/.test(run.trim());
 // The local part takes repeated "word dot|underscore|dash word"; the domain takes ANY labels after "dot"; no fixed list of endings.
 const W = '[A-Za-z0-9_+-]+';
 const JOIN = '(?:dot|period|underscore|dash|hyphen)';
-const SAID_LOCAL = `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){2,}\\b[A-Za-z0-9]\\b|${W}(?:\\s+${JOIN}\\s+${W})*)`;
-const LABEL = `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){2,}\\b[A-Za-z0-9]\\b|${W})`; // "example" or spelled "e x a m p l e"
+const SPELL = (n) => `(?:(?:\\b[A-Za-z0-9]\\b[\\s,.-]+){${n},}\\b[A-Za-z0-9]\\b)`; // spelled out: "e x a m p l e"
+const LABEL = `(?:${SPELL(2)}|${W})`; // "example" or spelled "e x a m p l e"
 const DOMAIN = `${LABEL}(?:\\s+(?:dash|hyphen|underscore)\\s+${LABEL})*`;
+// after an "at": a label of even one or two spelled letters ("h p dot com"); local part: words or spelled letters joined by dot/underscore/dash
+const LABEL_AT = `(?:${SPELL(1)}|${W})`;
+const DOMAIN_AT = `${LABEL_AT}(?:\\s+(?:dash|hyphen|underscore)\\s+${LABEL_AT})*`;
+const SAID_SEG = `(?:${SPELL(1)}|${W})`;
+const SAID_LOCAL = `${SAID_SEG}(?:\\s+${JOIN}\\s+${SAID_SEG})*`;
 const EMAIL_PATTERNS = [
   /[\w.+-]+\s*(?:@|\(at\)|\[at\])\s*[\w-]+(?:\s*(?:\.|\(dot\)|\[dot\])\s*[\w-]+)*/gi,
-  new RegExp(`${SAID_LOCAL}\\s+at\\s+${DOMAIN}(?:\\s+(?:dot|period)\\s+${DOMAIN})+`, 'gi'),
+  new RegExp(`${SAID_LOCAL}\\s+at\\s+${DOMAIN_AT}(?:\\s+(?:dot|period)\\s+${DOMAIN_AT})+`, 'gi'),
   new RegExp(`\\b${DOMAIN}(?:\\s+(?:dot|period)\\s+${DOMAIN}){1,}\\b`, 'gi') // "first dot last", "example dash roofing dot com": any "dot <word>" chain
 ];
 // "dot" chains are mostly addresses ("sam dot roofing"); plain talk about a "dot" is rare in a sales call.
+
+// A phone cue before a number: the number is masked even when it looks like a price or a count.
+const PHONE_CUE = /\b(?:(?:phone|cell|mobile|telephone|fax|direct line|digits)(?:\s*(?:number|no\.?|#))?|(?:my |our |the |a )?number|(?:call|text|reach|ring|page) (?:me|us|him|her|them)(?: (?:at|on))?)\b(?:\s+(?:is|are|at|on)\b)?[\s:,-]*(\d[\d,.\s()-]*\d)/gi;
 
 /** The [start,end,label] spans of contact details in one string. */
 function contactSpans(t) {
@@ -65,6 +74,7 @@ function contactSpans(t) {
   for (const re of PROTECT) for (const m of t.matchAll(re)) prot.push([m.index, m.index + m[0].length]);
   const hits = (a, b) => prot.some(([x, y]) => a < y && b > x);
   for (const re of EMAIL_PATTERNS) for (const m of t.matchAll(re)) spans.push([m.index, m.index + m[0].length, '[email]']);
+  for (const m of t.matchAll(PHONE_CUE)) { const num = m[1]; if (num.replace(/\D/g, '').length >= 7) { const a = m.index + m[0].length - num.length; spans.push([a, a + num.length, '[number]']); } }
   for (const m of t.matchAll(DIGIT_RUN)) {
     const run = m[0];
     if (isYear(run) || wordsOnlyShort(run) || digitsIn(run) < 3) continue;

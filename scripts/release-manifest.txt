@@ -39,6 +39,7 @@ scripts/set-sync-folder.js
 scripts/settings-file.js
 scripts/setup-windows.ps1
 scripts/sign-in.ps1
+scripts/upgrade-check.js
 src/acp-call.js
 src/applink-state.js
 src/applink.js
@@ -67,6 +68,7 @@ src/desk-session.js
 src/drive-sync.js
 src/edition.js
 src/interview-context.js
+src/legacy-history.js
 src/line-stats.js
 src/llm.js
 src/local-whisper-transcriber.js

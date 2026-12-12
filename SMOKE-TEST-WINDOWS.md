@@ -38,6 +38,13 @@ This build was written and unit-tested on a Mac. Everything below needs a real W
 - [ ] Close Cue: no `claude` programs stay open in Task Manager.
 - [ ] `node scripts\enable-cloud.js claude haiku`, restart Cue, make a short test call: replies still appear.
 
+## F. Round-6 reproductions (fictional data only)
+
+1. Owner only: with an owner-only card for "Sam", say as the caller "May I speak to Sam?" and answer "Speaking, this is Jane." The ready line must stay locked. Answer "Speaking with Jane" after "Is this the business?": locked. Answer "Speaking." after asking for Sam: unlocked; then "Actually, I'm not Sam": locked again; "My son runs the crew" must NOT lock it.
+2. Phone: say "My phone number is 2,025,550,101" and "our jobs run 2,500 dollars, 150 jobs a year". Neither the coach, the local note in `%APPDATA%\Cue\calls` nor the Drive copy may hold the number; the price and count stay. Say "sam at h p dot com": the whole address is hidden.
+3. Clean install: no `meetings.json` appears in `%APPDATA%\Cue`. Existing install: put a made-up `meetings.json` there, start Cue: it is still there, and `node scripts/upgrade-check.js "%APPDATA%\Cue"` reports it.
+4. Run the clipboard paste, hotkeys, Stop/Listen, **Clear transcript** and note export checks above.
+
 ## What was NOT tested (no Windows PC was available)
 - The setup script itself (PowerShell, winget, installers, shortcut creation).
 - whisper.cpp on Windows and the optional NVIDIA GPU engine.

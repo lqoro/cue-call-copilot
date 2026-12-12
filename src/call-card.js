@@ -223,7 +223,11 @@ const BLOCKS = {
 const OWNER_CONFIRMED = /\b(?:this is (?:him|her|me|he|she)\b|that'?s me|it'?s me|i'?m the owner(?![\p{L}]*['’]s)|i am the owner(?![\p{L}]*['’]s)|i own (?:it|this|the)|owner here|you'?ve got (?:him|her|me)|you have (?:him|her|me))/iu;
 const BARE_SPEAKING = /^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i;
 // Only a DENIAL withdraws a confirmation. Questions and pauses ("what is this regarding", "hold on", "one moment") do not.
-const NOT_OWNER = /\b(assistant|secretary|receptionist|office manager|manager|scheduler|his (?:wife|husband|daughter|son|mom|dad|brother|sister)|her (?:husband|wife|daughter|son|mom|dad|brother|sister)|(?:daughter|son|wife|husband|brother|sister|mom|mother|dad|father|nephew|niece|cousin)\b|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|(?:he|she) is (?:not|out|busy|away|off|in a meeting)|(?:he|she)'?s (?:not|out|busy|away)|out (?:today|of (?:the )?office)|let me (?:get|see|check|transfer)|the owner(?:'|’)s\b|not the owner|isn'?t the owner)/iu;
+const ROLE = '(?:assistant|secretary|receptionist|office manager|manager|scheduler|daughter|son|wife|husband|brother|sister|mom|mother|dad|father|nephew|niece|cousin|employee|helper|intern)';
+const INTRO = "(?:i'?m|i am|this is|it'?s|that'?s|speaking (?:is|with)|you(?:'ve| have) (?:got|reached))";
+// Family and office roles deny only when they describe the SPEAKER ("I'm his son", "this is the assistant"); "my son runs the crew" does not.
+const NOT_OWNER = new RegExp(`\\b(?:${INTRO} (?:(?:his|her|the|a|an|their|the owner(?:'|’)s|\\p{L}+['’]s) )?${ROLE}\\b|(?:his|her) ${ROLE} (?:is )?(?:speaking|here)\\b|take a message|leave a message|not (?:here|in|available)|isn'?t (?:here|in|available)|(?:he|she) is (?:not|out|busy|away|off|in a meeting)|(?:he|she)'?s (?:not|out|busy|away)|out (?:today|of (?:the )?office)|let me (?:get|see|check|transfer)|the owner(?:'|’)s\\b|not the owner|isn'?t the owner)`, 'iu');
+const NAME_STOP = new Set(['the','a','an','sorry','not','here','just','calling','sure','yes','yeah','hello','hi','this','that','what','who','it','me','him','her','speaking','good','fine','ok','okay','well','so','busy']);
 const VOICEMAIL_HEARD = /\b(voice ?mail|voice messaging|leave (?:a |your )?(?:message|name)|after the (?:beep|tone)|mailbox|not available (?:right now|to take)|not able to take (?:your|the|any) call|can'?t (?:come|get) to the phone|record your message|you(?:'re| are) calling (?:is )?(?:currently |temporarily )?unavailable|(?:closed|office is closed) (?:right )?now|we(?:'re| are) (?:currently )?closed)\b/i;
 
 function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t) => t && t.channel === 'them' && !t.practice); }
@@ -231,17 +235,41 @@ function themTurns(turns) { return (Array.isArray(turns) ? turns : []).filter((t
 /** What the call looks like now (turns = this call only): a voicemail greeting, the PROSPECT confirming they are the owner (latched), anyone answered. */
 function callState(turns, row) {
   const all = (Array.isArray(turns) ? turns : []).filter((t) => t && !t.practice && t.text);
-  const owner = row && row.owner ? String(row.owner).replace(/[^\p{L}]/gu, '') : '';
-  const named = owner ? new RegExp(`(?:\\b(?:this is|it'?s|i'?m|i am) ${owner}(?![\\p{L}'’])|(?:^|[.!?]\\s*)${owner}\\s+speaking\\b)`, 'iu') : null;
+  const ownerFull = row && row.owner ? String(row.owner) : '';
+  const owner = ownerFull.replace(/[^\p{L}]/gu, '');
+  const toks = ownerFull.split(/\s+/).map((w) => w.replace(/[^\p{L}]/gu, '').toLowerCase()).filter(Boolean);
+  const named = owner ? new RegExp(`(?:\\b(?:this is|it'?s|i'?m|i am) ${toks[0]}(?:\\s+${toks.slice(1).join('\\s+')})?(?![\\p{L}'’])|(?:^|[.!?]\\s*)${toks[0]}\\s+speaking\\b)`, 'iu') : null;
+  const denied = toks.length ? new RegExp(`\\b(?:(?:i'?m|i am|this is|it'?s|that'?s) not|(?:this|it|that) (?:is not|isn'?t|wasn'?t)|not) (?:${toks.join('|')})\\b`, 'iu') : null;
+  // a call-turn of ours that asked for the named owner (or "the owner") is what makes a bare "speaking" an answer
+  const asked = (t) => !!t && t.channel === 'you' && (toks.length ? new RegExp(`\\b(?:${toks.join('|')})\\b`, 'iu').test(t.text) || /\bowner\b/i.test(t.text) : /\bowner\b/i.test(t.text)) &&
+    /(?:\b(?:speak|talk|spoke) (?:to|with)|\bis\b[^.?!]{0,40}\b(?:there|in|available|around)\b|\b(?:ask(?:ing)? for|looking for|reach|get)\b|\bmay i\b|\bcould i\b|\bcan i\b)/i.test(t.text);
+  // a name that is not the owner's, given as who is on the phone ("this is Jane", "speaking with Jane", "Jane speaking")
+  const other = (sent) => {
+    const re = /(?:\b(?:[Tt]his is|[Ii]t(?:'|’)?s|[Ii](?:'|’)?m|[Ii] am|[Ss]peaking (?:with|to)|[Mm]y name is|[Nn]ame(?:'|’)s)|(?:^|[.!?]\s*))\s*([\p{Lu}][\p{L}'’-]*)(?:\s+speaking\b)?/gu;
+    let m;
+    while ((m = re.exec(sent))) {
+      const w = m[1].toLowerCase();
+      const isSpeaking = /^\s*speaking\b/i.test(sent.slice(m.index + m[0].length - 'speaking'.length - 1)) || /\s+speaking\b/i.test(m[0]);
+      const lead = /^(?:[.!?]\s*)?$/.test(m[0].slice(0, m[0].length - m[1].length).trim()) || m[0].slice(0, m[0].length - m[1].length).trim() === '';
+      if (lead && !isSpeaking) continue; // a capitalised first word of a sentence is only a name when followed by "speaking"
+      if (NAME_STOP.has(w) || toks.includes(w.replace(/['’]s$/, ''))) continue;
+      return true;
+    }
+    return false;
+  };
   let confirmed = false;
   all.forEach((t, i) => {
     if (t.channel !== 'them') return;
     const prev = all[i - 1];
-    // sentence by sentence: the last decisive sentence wins; a denial withdraws, a confirmation sets, anything else leaves it as it was
-    String(t.text).split(/(?<=[.!?])\s+|\n+/).filter(Boolean).forEach((sent, k) => {
-      if (NOT_OWNER.test(sent)) { confirmed = false; return; }
-      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && prev && prev.channel === 'you')) confirmed = true;
+    // sentence by sentence: the last decisive sentence wins; a denial withdraws, a confirmation sets, anything else leaves it as it was.
+    // the WHOLE answer is checked for a conflicting name first: "Speaking, this is Jane" is not the owner.
+    const sents = String(t.text).split(/(?<=[.!?])\s+|\n+/).filter(Boolean);
+    sents.forEach((sent, k) => {
+      if (NOT_OWNER.test(sent) || (denied && denied.test(sent)) || other(sent)) { confirmed = false; return; }
+      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && asked(prev))) confirmed = true;
     });
+    // a conflicting name anywhere in the turn locks it, even after a confirming sentence
+    if (confirmed && sents.some((s) => other(s))) confirmed = false;
   });
   const them = themTurns(all);
   return { answered: them.length > 0, voicemail: VOICEMAIL_HEARD.test(them.slice(-4).map((t) => t.text).join(' ')), ownerConfirmed: confirmed };
