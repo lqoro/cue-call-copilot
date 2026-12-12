@@ -803,6 +803,23 @@ test('profile settings: fresh install, first save, import, restart: the profile 
   // 4. an older settings file (no list) that only holds defaults does not block the profile
   const legacy = profileSettings.mergeSettings(deepMergeT, DEF, prof, { callCloudAllowed: false, deskOrigins: [], opacity: 100 });
   assert.strictEqual(legacy.callCloudAllowed, true);
+  // 5. an upgraded PC: a 0.3.2 file saved the build's own values (callModels [], local speech) next to the app defaults; the profile still wins
+  const APP = { callCloudAllowed: false, callModels: ['ollama|x'], localWhisper: { modelId: 'a', gpu: true }, opacity: 100 };
+  const BUILD = { callCloudAllowed: false, callModels: [], localWhisper: { modelId: 'small', gpu: false } };
+  const PROF = { callCloudAllowed: true, callModels: ['acp|cloud'], localWhisper: { modelId: 'small', gpu: false } };
+  const oldFile = { callCloudAllowed: false, callModels: [], localWhisper: { modelId: 'small', gpu: false }, opacity: 90 };
+  const up = profileSettings.mergeSettings(deepMergeT, APP, deepMergeT(BUILD, PROF), JSON.parse(JSON.stringify(oldFile)), BUILD);
+  assert.strictEqual(up.callCloudAllowed, true); assert.deepStrictEqual(up.callModels, ['acp|cloud']); assert.strictEqual(up.opacity, 90, 'a real choice survives');
+  // an old file where the person turned cloud on/off against the build default is still theirs
+  const own = profileSettings.mergeSettings(deepMergeT, APP, deepMergeT(BUILD, PROF), { ...oldFile, callModels: ['mine'] }, BUILD);
+  assert.deepStrictEqual(own.callModels, ['mine']);
+});
+
+test('owner gate: a bare "Speaking" plus the owner naming themselves confirms; talk about the owner still locks', () => {
+  const Q = ['you', 'Hi, may I speak with Sam?'];
+  const st = (turns) => card.callState(turns.map(([c, text], i) => ({ channel: c, text, ts: i })), { owner: 'Sam Rivera' }).ownerConfirmed;
+  for (const x of ['Speaking. It is Sam, who is this?', 'Speaking. Sam Rivera, owner.', 'Speaking Sam', 'Speaking. I am Sam, how can I help?']) assert.strictEqual(st([Q, ['them', x]]), true, x);
+  for (const x of ['Speaking. Sam will call you back.', 'Speaking. Sam is traveling.', "Speaking. He's on the phone.", 'Speaking. Sam is my boss.', 'Speaking. I work for Sam.', 'Speaking. Sam left the company.']) assert.strictEqual(st([Q, ['them', x]]), false, x);
 });
 
 const audioLib = require('../renderer/audio-check');

@@ -1468,7 +1468,7 @@
     }
     if (!confirm('Replace your call brief with the profile on your clipboard? Your current brief is kept as a backup, and lessons are added to yours.')) return;
     const r = await cue.callProfileImport().catch((e) => ({ ok: false, error: e && e.message }));
-    profileStatus(r && r.ok ? `Profile pasted into ${r.profile}: new brief, ${r.lessons} lessons and ${r.lines} line counts added. Used from the next time you press listen.` : `Could not paste: ${(r && r.error) || 'unknown error'}`);
+    profileStatus(r && r.ok ? `Profile pasted into ${r.profile}: new brief, ${r.lessons} lessons and ${r.lines} line counts added. Used from the next session.` : `Could not paste: ${(r && r.error) || 'unknown error'}`);
   });
   const profileImportFileBtn = document.getElementById('profile-import-file');
   if (profileImportFileBtn) profileImportFileBtn.addEventListener('click', async () => {

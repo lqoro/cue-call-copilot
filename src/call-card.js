@@ -261,6 +261,10 @@ function callState(turns, row) {
   const ABSENT = /\b(?:out|at lunch|on (?:a|the) (?:job|roof|site|call)|in the (?:shop|field|yard)|unavailable|busy|away|off today|in a meeting|with a customer|gone|on vacation|not (?:in|here|available))\b/i;
   // a bare "speaking" confirms only when nothing else in the turn talks ABOUT the owner ("Sam will call you back", "I work for Sam", "he's on the phone")
   const AWAY_TALK = new RegExp(`\\b(?:${toks.length ? toks.join('|') + '|' : ''}he|she|him|her|his|they|them|the owner|boss|owner)\\b`, 'iu');
+  // the speaker naming themselves as the owner is not talk ABOUT him: "It is Sam, who is this?", "Sam Rivera, owner", "Speaking Sam"
+  const T = toks.length ? toks.join('|') : '(?!)';
+  const NOT_LAST = '(?!(?:he|she|they|him|her|his|is|was|will|who|and|but)\\b)';
+  const SELF_INTRO = new RegExp(`(?:\\b(?:this is|it(?:'|\u2019)?s|it is|i(?:'|\u2019)?m|i am)\\s+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?|\\b(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?\\s*,?\\s*(?:the\\s+)?owner\\b|\\bspeaking[,\\s]+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?)`, 'giu');
   const ownerRe = toks.length ? new RegExp(`\\b(?:${toks.join('|')}|he|she|they|the owner)\\b`, 'iu') : /\b(?:he|she|they|the owner)\b/i;
   const absent = (sent) => ABSENT.test(sent) && ownerRe.test(sent);
   // "Speaking, Jane here", "Speaking, Jane.", "speaking, this is jane": a name after "speaking" or before "here" that is not the owner's
@@ -283,7 +287,7 @@ function callState(turns, row) {
     const sents = String(t.text).split(/(?<=[.!?])\s+|\n+/).filter(Boolean);
     sents.forEach((sent, k) => {
       if (NOT_OWNER.test(sent) || (denied && denied.test(sent)) || other(sent) || lowerOther(sent) || absent(sent)) { confirmed = false; return; }
-      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && asked(prev) && !AWAY_TALK.test(String(t.text).replace(/^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i, '')))) confirmed = true;
+      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && asked(prev) && !AWAY_TALK.test(String(t.text).replace(SELF_INTRO, ' ').replace(/^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i, '')))) confirmed = true;
     });
     // a conflicting name anywhere in the turn locks it, even after a confirming sentence
     if (confirmed && sents.some((s) => other(s) || lowerOther(s))) confirmed = false;

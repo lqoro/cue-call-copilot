@@ -174,7 +174,7 @@ function load() {
   if (data) return data;
   const loaded = fileStore.load();
   // A handover build's own defaults (build.json "settings") sit between the app defaults and the person's saved settings.
-  data = profileSettings.mergeSettings(deepMerge, DEFAULTS, edition.settings || {}, loaded ? loaded.data : null);
+  data = profileSettings.mergeSettings(deepMerge, DEFAULTS, edition.settings || {}, loaded ? loaded.data : null, edition.buildSettings);
   if (loaded && loaded.recoveredFromBackup) save(); // best-effort heal so the corruption doesn't linger
   return data;
 }

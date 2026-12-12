@@ -46,7 +46,7 @@
             verdict = 'listening';
             text = !you.heard && !them.heard ? 'Listening. Say a few words, then have the other side speak.' : !you.heard ? 'Good, Cue hears the other side. Now say a few words.' : 'Good, Cue hears you. Now have the other side speak (play a video, or call your other phone).';
           } else if (!them.heard && you.heard) {
-            verdict = 'need_them'; text = ch.them.frames ? 'Cue hears you but not the other side. Set your headset as the default speaker and microphone in sound settings (on a Mac, allow Screen & System Audio Recording, then restart Cue).' : 'Cue is not getting the other side at all. Press Start session, and allow audio sharing if asked.';
+            verdict = 'need_them'; text = ch.them.frames ? 'Cue hears you but not the other side. Set your headset as the default speaker and microphone in sound settings.' : 'Cue is not getting the other side at all. Press Start session, and allow audio sharing if asked.';
           } else if (!you.heard && them.heard) {
             verdict = 'need_you'; text = 'Cue hears the other side but not you. Check that the microphone is on, allowed for Cue, and set as the default input.';
           } else { verdict = 'no_audio'; text = 'Cue hears neither side. Check the headset is the default speaker and microphone, and the microphone is allowed for Cue.'; }

@@ -40,9 +40,9 @@ const FULL = Object.freeze({ ...GENERIC, ...ownerDefaults() });
 // A profile pack the user imported (see profile-pack.js) may set a few build keys (call model chain, caller id, sync folder ...).
 function withPack(ed, dataDir) {
   const pack = profilePack.load(dataDir || profilePack.userDataDir(ed.userDataName));
-  if (!pack) return Object.freeze({ ...ed, pack: null });
+  if (!pack) return Object.freeze({ ...ed, pack: null, buildSettings: ed.settings || {} });
   const b = pack.build || {};
-  const merged = { ...ed, ...Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'settings')), settings: { ...(ed.settings || {}), ...(b.settings || {}) }, pack };
+  const merged = { ...ed, ...Object.fromEntries(Object.entries(b).filter(([k]) => k !== 'settings')), settings: { ...(ed.settings || {}), ...(b.settings || {}) }, buildSettings: ed.settings || {}, pack };
   return Object.freeze(merged);
 }
 

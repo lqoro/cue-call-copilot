@@ -32,7 +32,7 @@ test('default reply model: the person\'s own Claude through ACP, a fast model, c
 });
 
 test('the build\'s settings reach the app defaults (store.js merges build.json "settings")', () => {
-  assert.match(rd('src', 'store.js'), /profileSettings\.mergeSettings\(deepMerge, DEFAULTS, edition\.settings \|\| \{\}/);
+  assert.match(rd('src', 'store.js'), /profileSettings\.mergeSettings\(deepMerge, DEFAULTS, edition\.settings \|\| \{\}, loaded \? loaded\.data : null, edition\.buildSettings/);
 });
 
 test('2.5 s cap: a slow or failing cloud reply is dropped, never blocks, and the call goes on', async () => {
