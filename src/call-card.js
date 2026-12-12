@@ -264,7 +264,8 @@ function callState(turns, row) {
   // the speaker naming themselves as the owner is not talk ABOUT him: "It is Sam, who is this?", "Sam Rivera, owner", "Speaking Sam"
   const T = toks.length ? toks.join('|') : '(?!)';
   const NOT_LAST = '(?!(?:he|she|they|him|her|his|is|was|will|who|and|but)\\b)';
-  const SELF_INTRO = new RegExp(`(?:\\b(?:this is|it(?:'|\u2019)?s|it is|i(?:'|\u2019)?m|i am)\\s+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?|\\b(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?\\s*,?\\s*(?:the\\s+)?owner\\b|\\bspeaking[,\\s]+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?)`, 'giu');
+  const NOT_POSS = '(?![\'\u2019]s\\b|\\s+(?:jr|sr|junior|senior|ii|iii)\\b)'; // "Sam's assistant" is staff, not the owner
+  const SELF_INTRO = new RegExp(`(?:\\b(?:this is|it(?:'|\u2019)?s|it is|i(?:'|\u2019)?m|i am)\\s+(?:${T})${NOT_POSS}(?:\\s+${NOT_LAST}\\p{L}+)?|\\b(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?\\s*,?\\s*(?:the\\s+)?owner\\b|\\bspeaking[,\\s]+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?)`, 'giu');
   const ownerRe = toks.length ? new RegExp(`\\b(?:${toks.join('|')}|he|she|they|the owner)\\b`, 'iu') : /\b(?:he|she|they|the owner)\b/i;
   const absent = (sent) => ABSENT.test(sent) && ownerRe.test(sent);
   // "Speaking, Jane here", "Speaking, Jane.", "speaking, this is jane": a name after "speaking" or before "here" that is not the owner's

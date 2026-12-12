@@ -1761,7 +1761,7 @@ ipcMain.handle('call-profile:import-file', async () => {
   const r = profilePack.install(res.filePaths[0], app.getPath('userData'));
   if (!r.ok) return r;
   setTimeout(() => { app.relaunch(); app.exit(0); }, 1200);
-  return { ok: true, label: r.pack.label, restarting: true };
+  return { ok: true, label: r.pack.label, restarting: true, cloud: !!(r.pack.build && r.pack.build.settings && r.pack.build.settings.callCloudAllowed) };
 });
 ipcMain.handle('call-profile:remove-pack', () => {
   if (state.capturing) return { ok: false, error: 'Press stop first.' };

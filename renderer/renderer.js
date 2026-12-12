@@ -1474,7 +1474,7 @@
   if (profileImportFileBtn) profileImportFileBtn.addEventListener('click', async () => {
     const r = await cue.callProfileImportFile().catch((e) => ({ ok: false, error: e && e.message }));
     if (r && r.canceled) return;
-    profileStatus(r && r.ok ? `Profile "${r.label}" imported. Cue restarts in a moment.` : `Could not import: ${(r && r.error) || 'unknown error'}`);
+    profileStatus(r && r.ok ? `Profile "${r.label}" imported. Cue restarts in a moment.` + (r.cloud ? ' This profile lets Cue use your cloud models during calls, even if you had turned that off before; you can turn it off again in Settings.' : '') : `Could not import: ${(r && r.error) || 'unknown error'}`);
   });
   const profileRemoveBtn = document.getElementById('profile-remove-pack');
   if (profileRemoveBtn) profileRemoveBtn.addEventListener('click', async () => {

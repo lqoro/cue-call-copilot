@@ -810,7 +810,7 @@ test('profile settings: fresh install, first save, import, restart: the profile 
   const oldFile = { callCloudAllowed: false, callModels: [], localWhisper: { modelId: 'small', gpu: false }, opacity: 90 };
   const up = profileSettings.mergeSettings(deepMergeT, APP, deepMergeT(BUILD, PROF), JSON.parse(JSON.stringify(oldFile)), BUILD);
   assert.strictEqual(up.callCloudAllowed, true); assert.deepStrictEqual(up.callModels, ['acp|cloud']); assert.strictEqual(up.opacity, 90, 'a real choice survives');
-  // an old file where the person turned cloud on/off against the build default is still theirs
+  // an old file's own model list is theirs (a deliberate cloud OFF in an old file looks like the build default, so the import message says the profile turns cloud on)
   const own = profileSettings.mergeSettings(deepMergeT, APP, deepMergeT(BUILD, PROF), { ...oldFile, callModels: ['mine'] }, BUILD);
   assert.deepStrictEqual(own.callModels, ['mine']);
 });
@@ -819,6 +819,7 @@ test('owner gate: a bare "Speaking" plus the owner naming themselves confirms; t
   const Q = ['you', 'Hi, may I speak with Sam?'];
   const st = (turns) => card.callState(turns.map(([c, text], i) => ({ channel: c, text, ts: i })), { owner: 'Sam Rivera' }).ownerConfirmed;
   for (const x of ['Speaking. It is Sam, who is this?', 'Speaking. Sam Rivera, owner.', 'Speaking Sam', 'Speaking. I am Sam, how can I help?']) assert.strictEqual(st([Q, ['them', x]]), true, x);
+  for (const x of ["Speaking. It is Sam's assistant.", "Speaking. It's Sam's office.", "Speaking. This is Sam's wife.", "Speaking. I'm Sam's son."]) assert.strictEqual(st([Q, ['them', x]]), false, x);
   for (const x of ['Speaking. Sam will call you back.', 'Speaking. Sam is traveling.', "Speaking. He's on the phone.", 'Speaking. Sam is my boss.', 'Speaking. I work for Sam.', 'Speaking. Sam left the company.']) assert.strictEqual(st([Q, ['them', x]]), false, x);
 });
 
