@@ -238,7 +238,7 @@ function callState(turns, row) {
   const ownerFull = row && row.owner ? String(row.owner) : '';
   const owner = ownerFull.replace(/[^\p{L}]/gu, '');
   const toks = ownerFull.split(/\s+/).map((w) => w.replace(/[^\p{L}]/gu, '').toLowerCase()).filter(Boolean);
-  const named = owner ? new RegExp(`(?:\\b(?:this is|it'?s|i'?m|i am) ${toks[0]}(?:\\s+${toks.slice(1).join('\\s+')})?(?![\\p{L}'’])|(?:^|[.!?,]\\s*)${toks[0]}(?:\\s+${toks.slice(1).join('\\s+')})?\\s+(?:speaking|here)\\b)`, 'iu') : null;
+  const named = owner ? new RegExp(`(?:\\b(?:this is|it'?s|i'?m|i am) ${toks[0]}(?:\\s+${toks.slice(1).join('\\s+')})?(?![\\p{L}'’])(?!(?:\\s+[\\p{L}'’-]+?)?['’]s\\b)|(?:^|[.!?,]\\s*)${toks[0]}(?:\\s+${toks.slice(1).join('\\s+')})?\\s+(?:speaking|here)\\b)`, 'iu') : null;
   const denied = toks.length ? new RegExp(`\\b(?:(?:i'?m|i am|this is|it'?s|that'?s) not|(?:this|it|that) (?:is not|isn'?t|wasn'?t)|not) (?:${toks.join('|')})\\b`, 'iu') : null;
   // a call-turn of ours that asked for the named owner (or "the owner") is what makes a bare "speaking" an answer
   const asked = (t) => !!t && t.channel === 'you' && (toks.length ? new RegExp(`\\b(?:${toks.join('|')})\\b`, 'iu').test(t.text) || /\bowner\b/i.test(t.text) : /\bowner\b/i.test(t.text)) &&
@@ -265,7 +265,10 @@ function callState(turns, row) {
   const T = toks.length ? toks.join('|') : '(?!)';
   const NOT_LAST = '(?!(?:he|she|they|him|her|his|is|was|will|who|and|but)\\b)';
   const NOT_POSS = '(?![\'\u2019]s\\b|\\s+(?:jr|sr|junior|senior|ii|iii)\\b)'; // "Sam's assistant" is staff, not the owner
-  const SELF_INTRO = new RegExp(`(?:\\b(?:this is|it(?:'|\u2019)?s|it is|i(?:'|\u2019)?m|i am)\\s+(?:${T})${NOT_POSS}(?:\\s+${NOT_LAST}\\p{L}+)?|\\b(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?\\s*,?\\s*(?:the\\s+)?owner\\b|\\bspeaking[,\\s]+(?:${T})(?:\\s+${NOT_LAST}\\p{L}+)?)`, 'giu');
+  // one word of a name: O'Brien and Smith-Jones are one word, "Rivera's" is not (a possessive means a staff member, not the owner)
+  const NAME_WORD = `(?:\\p{L}+(?:['’-](?!s\\b)\\p{L}+)*)(?!\\p{L}|['’-]\\p{L})(?!['’]s\\b)`;
+  const MORE = `(?:\\s+${NOT_LAST}${NAME_WORD}){0,2}`; // up to two more name words: "Sam Rivera", "Ana Marie Cruz"
+  const SELF_INTRO = new RegExp(`(?:\\b(?:this is|it(?:'|’)?s|it is|i(?:'|’)?m|i am)\\s+(?:${T})${NOT_POSS}${MORE}|\\b(?:${T})${NOT_POSS}${MORE}\\s*,?\\s*(?:the\\s+)?owner\\b|\\bspeaking[,\\s]+(?:${T})${NOT_POSS}${MORE})`, 'giu');
   const ownerRe = toks.length ? new RegExp(`\\b(?:${toks.join('|')}|he|she|they|the owner)\\b`, 'iu') : /\b(?:he|she|they|the owner)\b/i;
   const absent = (sent) => ABSENT.test(sent) && ownerRe.test(sent);
   // "Speaking, Jane here", "Speaking, Jane.", "speaking, this is jane": a name after "speaking" or before "here" that is not the owner's
@@ -288,7 +291,7 @@ function callState(turns, row) {
     const sents = String(t.text).split(/(?<=[.!?])\s+|\n+/).filter(Boolean);
     sents.forEach((sent, k) => {
       if (NOT_OWNER.test(sent) || (denied && denied.test(sent)) || other(sent) || lowerOther(sent) || absent(sent)) { confirmed = false; return; }
-      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && asked(prev) && !AWAY_TALK.test(String(t.text).replace(SELF_INTRO, ' ').replace(/^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i, '')))) confirmed = true;
+      if (OWNER_CONFIRMED.test(sent) || (named && named.test(sent)) || (k === 0 && BARE_SPEAKING.test(sent) && asked(prev) && !AWAY_TALK.test(String(t.text).replace(/(\p{L})['\u2019](?!s\b)(?=\p{L})/gu, '$1').replace(SELF_INTRO, ' ').replace(/^\s*(?:(?:yes|yeah|yep|yup|sure)[\s,.!]*)?(?:this is )?speaking\b/i, '')))) confirmed = true;
     });
     // a conflicting name anywhere in the turn locks it, even after a confirming sentence
     if (confirmed && sents.some((s) => other(s) || lowerOther(s))) confirmed = false;

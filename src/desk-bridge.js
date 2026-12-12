@@ -12,7 +12,7 @@ const TEST_BUSINESS = 'Cue Connection Test';
 const json = (status, body, headers) => ({ status, body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(headers || {}) } });
 
 /**
- * deps: { version, enabled(): bool, origins(): [string], session, loadCard(raw): result of the paste, refuse(raw): clears the earlier card like a failed paste, busy(): bool, onTest(): void, port? }
+ * deps: { version, enabled(): bool, origins(): [string], session, loadCard(raw): result of the paste, refuse(raw): clears the earlier card like a failed paste, clearReady(): empties Cue's Ready row after the desk's Skip/Next, busy(): bool, onTest(): void, port? }
  * handle({ method, url, headers, body }) -> { status, body, headers }  (pure: no sockets)
  */
 function createDeskBridge(deps) {
@@ -41,7 +41,11 @@ function createDeskBridge(deps) {
       if (raw.length > MAX_RAW) { refuse(''); return reply(422, { ok: false, code: 'invalid' }); }
       if (p === '/v1/clear') {
         let d; try { d = JSON.parse(raw); } catch (_) { return reply(400, { ok: false, code: 'bad_request' }); }
-        deps.session.clear(d && typeof d.cardId === 'string' ? d.cardId : '');
+        // Skip/Next: the card this session holds (ready, not yet in a call) leaves Cue's Ready row too, so a new call never starts on the old business.
+        // A live call is never touched; a clear for some other card id changes nothing.
+        const held = deps.session.state() === 'card' && !deps.busy();
+        const cleared = deps.session.clear(d && typeof d.cardId === 'string' ? d.cardId : '');
+        if (held && cleared && deps.session.state() === 'idle' && typeof deps.clearReady === 'function') { try { deps.clearReady(); } catch (_) { /* the reply still goes out */ } }
         return reply(200, { ok: true });
       }
       if (deps.busy()) return reply(409, { ok: false, code: 'busy' });

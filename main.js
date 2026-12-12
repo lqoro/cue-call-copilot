@@ -211,6 +211,7 @@ const deskBridge = deskBridgeLib.createDeskBridge({
   busy: () => deskSession.state() === 'call' || callIsLive(),
   loadCard: (raw) => pasteCallCard(raw),
   refuse: (raw) => pasteCallCard(raw),
+  clearReady: () => pasteCallCard(''), // the desk's Skip/Next: the same empty paste a refused card uses
   onTest: () => { deskNotice = 'Connected to the desk'; sendListState(); setTimeout(() => { deskNotice = ''; sendListState(); }, 8000).unref(); }
 });
 async function startDeskLink() {

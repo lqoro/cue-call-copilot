@@ -866,3 +866,28 @@ test('desk link: a refused card never touches a live call or an unread suggestio
   assert.strictEqual(rq(b, 'POST', '/v1/card', { body: 'garbage' }).status, 422);
   assert.strictEqual(session.state(), 'ended', 'the unread suggestion survives a refused card');
 });
+
+test('desk link: Skip/Next (clear) empties Cue\'s Ready row for a held card, never for a live call or another card', () => {
+  const cleared = []; const { session, setLive } = mkBridge();
+  const b = deskBridgeLib.createDeskBridge({ version: '9.9.9', origins: () => [ORIGIN], enabled: () => true, session, busy: () => session.state() === 'call' || session.__live, loadCard: () => ({ ok: true }), clearReady: () => cleared.push(1), onTest: () => {}, now: () => Date.now() });
+  const post = (id) => rq(b, 'POST', '/v1/clear', { body: JSON.stringify({ cardId: id }) });
+  const id = JSON.parse(rq(b, 'POST', '/v1/card', { body: fresh() }).body).cardId;
+  // a clear for another card id changes nothing
+  assert.strictEqual(post('0'.repeat(32)).status, 200); assert.strictEqual(session.state(), 'card'); assert.strictEqual(cleared.length, 0);
+  // the right id: the session is dropped AND Cue's Ready row is emptied
+  assert.strictEqual(post(id).status, 200); assert.strictEqual(session.state(), 'idle'); assert.strictEqual(cleared.length, 1);
+  // clearing again, with nothing held, does not empty a card the person pasted by hand
+  assert.strictEqual(post(id).status, 200); assert.strictEqual(cleared.length, 1);
+  // a live call is untouched
+  const id2 = JSON.parse(rq(b, 'POST', '/v1/card', { body: fresh() }).body).cardId;
+  session.observe([{ channel: 'them', text: 'Hello?', ts: Date.now() + 1 }]);
+  assert.strictEqual(session.state(), 'call');
+  assert.strictEqual(post(id2).status, 200); assert.strictEqual(session.state(), 'call', 'a live call stays'); assert.strictEqual(cleared.length, 1, 'and its Ready row is not emptied');
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'main.js'), 'utf8'), /clearReady: \(\) => pasteCallCard\(''\)/);
+});
+
+test('owner gate: full names and three-word names after "Speaking"', () => {
+  const t = (o, x) => card.callState([{ channel: 'you', text: 'Hi, may I speak with ' + o.split(' ')[0] + '?', ts: 1 }, { channel: 'them', text: x, ts: 2 }], { owner: o }).ownerConfirmed;
+  for (const [o, x] of [['Dan O\'Brien', "Speaking. Dan O'Brien, owner."], ['Ana Marie Cruz', 'Speaking. Ana Marie Cruz, owner.'], ['Ana Marie Cruz', 'Speaking. This is Ana.'], ['Ana Marie Cruz', "Speaking. I'm Ana Marie Cruz, the owner."], ['Sam Rivera', "Speaking. I'm Sam Rivera, how can I help?"], ['Sam Rivera', 'Speaking. It is Sam, who is this?']]) assert.strictEqual(t(o, x), true, x);
+  for (const [o, x] of [['Sam Rivera', "Speaking. It is Sam Rivera's office."], ['Sam Rivera', "Speaking. This is Sam Rivera's assistant."], ['Sam Rivera', "Speaking. This is Sam Rivera's wife."], ['Sam Rivera', "Speaking. I'm Sam Rivera's son."], ['Ana Marie Cruz', "Speaking. It is Ana Marie Cruz's assistant."], ['Dan O\'Brien', "Speaking. This is Dan O'Brien's assistant."], ['Sam Rivera', "Speaking. It is Sam's assistant."]]) assert.strictEqual(t(o, x), false, x);
+});
